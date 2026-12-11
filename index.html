@@ -56,6 +56,24 @@ th{font-size:12px;letter-spacing:.05em;text-transform:uppercase;color:var(--gris
 .avert{border-left:4px solid var(--orange);background:#FFF8EF;padding:8px 12px;border-radius:6px;font-size:13px;margin:10px 0}
 .liste td select{padding:5px 8px;font-size:13.5px}
 .liste td input[type=date]{padding:4px 6px;font-size:13px}
+/* 11/12/2026 (JFD) : vérifications en arborescence, personne par personne, dépliée par défaut */
+.arbre-tete{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:6px 0 12px}
+.arbre-tete .aide{margin:0}
+.arbre details{border:1px solid var(--trait);border-radius:10px;margin-bottom:10px;background:#fff}
+.arbre summary{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:10px 14px;cursor:pointer;list-style:none}
+.arbre summary::-webkit-details-marker{display:none}
+.arbre summary::before{content:"▸";color:var(--gris);transition:transform .15s}
+.arbre details[open] summary::before{transform:rotate(90deg)}
+.arbre summary .qui{font-weight:700;flex:1;min-width:180px}
+.arbre summary .compte{font-size:13px;color:var(--gris)}
+.arbre .piece{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:10px;align-items:center;padding:9px 14px 9px 34px;border-top:1px solid var(--trait)}
+.arbre .piece select{padding:5px 8px;font-size:13.5px}
+.arbre .piece input[type=date]{padding:4px 6px;font-size:13px}
+.btn-petit{border:1px solid var(--canard);background:#fff;color:var(--canard);border-radius:8px;font:600 13px "Segoe UI",sans-serif;padding:6px 12px;cursor:pointer;white-space:nowrap}
+.btn-petit:hover{background:var(--canard);color:#fff}
+.btn-petit:disabled{opacity:.45;cursor:default;background:#fff;color:var(--canard)}
+@media (max-width:640px){.arbre .piece{grid-template-columns:1fr 1fr;padding-left:14px}.arbre .piece>div:first-child{grid-column:1/-1}}
+@media print{.arbre .btn-petit{display:none}.arbre details{break-inside:avoid}}
 .ref{display:block;color:var(--gris);font-size:12px}
 .form{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px 14px}
 .form label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--gris)}
@@ -132,7 +150,8 @@ th{font-size:12px;letter-spacing:.05em;text-transform:uppercase;color:var(--gris
       <div class="carte saut">
         <h2>Vérifications à mener</h2>
         <p class="aide">Liste proposée par NOSCO à partir de ce qui a été trouvé ; l'état de chaque pièce est gardé pour toute l'étude.</p>
-        <div class="scroll"><table class="liste"><thead><tr><th>Pour</th><th>Pièce ou contrôle</th><th>État</th><th>Date</th></tr></thead><tbody id="liste"></tbody></table></div>
+        <div class="arbre-tete pas-imprime"><button type="button" class="btn" id="b-tout-demander">Demander toutes les pièces</button><span class="aide">Chaque demande ouvre un courriel préparé dans votre messagerie et passe les pièces en « Demandée » à la date du jour.</span></div>
+        <div class="arbre" id="liste"></div>
         <p class="etat" id="etat-suivi"></p>
       </div>
     </div>
@@ -499,23 +518,67 @@ async function suiviCharger(cle, liste, cible, etatId) {
   rendreListe(liste, cible, cible === "liste");
 }
 function rendreListe(liste, cible, avecQui) {
+  if (cible === "liste") { rendreArbre(liste); return; }
   $(cible).innerHTML = liste.map((p) => { const e = ETAT.pieces[p.id] || { statut: "a_demander", le: "" };
     return "<tr data-id=\"" + echap(p.id) + "\">" + (avecQui ? "<td>" + echap(p.qui) + "</td>" : "") + "<td>" + echap(p.libelle) + '<span class="ref">' + echap(p.ref) + "</span></td>"
       + "<td><select aria-label=\"État\">" + STATUTS.map(([v, t]) => '<option value="' + v + '"' + (e.statut === v ? " selected" : "") + ">" + t + "</option>").join("") + "</select></td>"
       + '<td><input type="date" aria-label="Date" value="' + echap(e.le || "") + '"></td></tr>'; }).join("");
 }
-function suiviNoter(ev) {
-  const tr = ev.target.closest("tr[data-id]"); if (!tr) return;
-  const id = tr.dataset.id, statut = tr.querySelector("select").value, d = tr.querySelector("input[type=date]");
-  if (ev.target.tagName === "SELECT" && statut !== "a_demander" && !d.value) d.value = new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
-  ETAT.pieces[id] = { statut, le: d.value || null };
-  clearTimeout(ETAT.minuterie);
-  const etatId = tr.closest("#pp-liste") ? "pp-etat-suivi" : "etat-suivi", cle = tr.closest("#pp-liste") ? ETAT.ppCle : ETAT.suiviCle;
+/* 11/12/2026 : arborescence personne par personne (dépliée), demande pièce par pièce ou par personne, ou de toutes les pièces */
+function rendreArbre(liste) {
+  ETAT.listeSoc = liste;
+  const groupes = [];
+  liste.forEach((p) => { let g = groupes.find((x) => x.qui === p.qui); if (!g) groupes.push(g = { qui: p.qui, pieces: [] }); g.pieces.push(p); });
+  $("liste").innerHTML = groupes.map((g, i) => {
+    const reste = g.pieces.filter((p) => demandable(p) && ((ETAT.pieces[p.id] || {}).statut || "a_demander") === "a_demander").length;
+    return '<details open data-g="' + i + '"><summary><span class="qui">' + echap(g.qui) + '</span><span class="compte">' + g.pieces.length + " pièce" + (g.pieces.length > 1 ? "s" : "") + (reste ? " · " + reste + " à demander" : " · rien à demander") + '</span>'
+      + '<button type="button" class="btn-petit pas-imprime" data-demander-g="' + i + '"' + (reste ? "" : " disabled") + '>Demander ses pièces</button></summary>'
+      + g.pieces.map((p) => { const e = ETAT.pieces[p.id] || { statut: "a_demander", le: "" };
+        return '<div class="piece" data-id="' + echap(p.id) + '"><div>' + echap(p.libelle) + '<span class="ref">' + echap(p.ref) + "</span></div>"
+          + '<select aria-label="État">' + STATUTS.map(([v, t]) => '<option value="' + v + '"' + (e.statut === v ? " selected" : "") + ">" + t + "</option>").join("") + "</select>"
+          + '<input type="date" aria-label="Date" value="' + echap(e.le || "") + '">'
+          + (demandable(p) ? '<button type="button" class="btn-petit pas-imprime" data-demander="' + echap(p.id) + '"' + (e.statut === "a_demander" ? "" : " disabled") + '>Demander</button>' : '<span class="aide pas-imprime" style="margin:0;min-width:84px">contrôle interne</span>') + '</div>'; }).join("")
+      + "</details>"; }).join("");
+  const reste = liste.filter((p) => demandable(p) && ((ETAT.pieces[p.id] || {}).statut || "a_demander") === "a_demander").length;
+  $("b-tout-demander").disabled = !reste;
+  $("b-tout-demander").textContent = reste ? "Demander toutes les pièces (" + reste + ")" : "Toutes les pièces sont demandées";
+}
+const demandable = (p) => p.nature !== "controle";   // criblage et classement : contrôles internes, jamais demandés au client
+const aujourdhui = () => new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+function demander(pieces) {
+  pieces = pieces.filter((p) => demandable(p) && ((ETAT.pieces[p.id] || {}).statut || "a_demander") === "a_demander"); if (!pieces.length) return;
+  const soc = ETAT.soc && ETAT.soc.societe ? ETAT.soc.societe : {}, nomSoc = soc.denomination || soc.nom || (ETAT.soc && ETAT.soc.siren) || "";
+  const parQui = {}; pieces.forEach((p) => { (parQui[p.qui] = parQui[p.qui] || []).push(p.libelle); });
+  const corps = "Madame, Monsieur,\n\nDans le cadre du dossier " + nomSoc + ", nous vous remercions de bien vouloir nous transmettre les pièces suivantes :\n\n"
+    + Object.entries(parQui).map(([q, l]) => q + " :\n" + l.map((x) => "  - " + x).join("\n")).join("\n\n")
+    + "\n\nCes pièces nous sont nécessaires au titre de nos obligations de vigilance (articles L. 561-5 et suivants du code monétaire et financier).\n\nNous vous prions d'agréer, Madame, Monsieur, l'expression de nos salutations distinguées.\n";
+  const sujet = "Pièces à nous transmettre — " + nomSoc;
+  const d = aujourdhui(); pieces.forEach((p) => { ETAT.pieces[p.id] = { statut: "demandee", le: d }; });
+  rendreArbre(ETAT.listeSoc); suiviEnregistrer("etat-suivi", ETAT.suiviCle);
+  location.href = "mailto:?subject=" + encodeURIComponent(sujet) + "&body=" + encodeURIComponent(corps);
+}
+$("liste").addEventListener("click", (ev) => {
+  const b1 = ev.target.closest("[data-demander]"), bg = ev.target.closest("[data-demander-g]");
+  if (b1) { ev.preventDefault(); demander(ETAT.listeSoc.filter((p) => p.id === b1.dataset.demander)); }
+  else if (bg) { ev.preventDefault(); const qui = bg.closest("details").querySelector(".qui").textContent; demander(ETAT.listeSoc.filter((p) => p.qui === qui)); }
+});
+$("b-tout-demander").addEventListener("click", () => demander(ETAT.listeSoc || []));
+function suiviEnregistrer(etatId, cle) {
   $(etatId).textContent = "Enregistrement…";
+  clearTimeout(ETAT.minuterie);
   ETAT.minuterie = setTimeout(async () => {
     try { await api("", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "suivi", cle, pieces: ETAT.pieces }) }); $(etatId).textContent = "Enregistré à " + new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }) + "."; }
     catch (x) { $(etatId).textContent = "Enregistrement refusé : " + x.message; }
   }, 600);
+}
+function suiviNoter(ev) {
+  const tr = ev.target.closest("[data-id]"); if (!tr) return;
+  const id = tr.dataset.id, statut = tr.querySelector("select").value, d = tr.querySelector("input[type=date]");
+  if (ev.target.tagName === "SELECT" && statut !== "a_demander" && !d.value) d.value = new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+  ETAT.pieces[id] = { statut, le: d.value || null };
+  const pp = !!tr.closest("#pp-liste");
+  suiviEnregistrer(pp ? "pp-etat-suivi" : "etat-suivi", pp ? ETAT.ppCle : ETAT.suiviCle);
+  if (!pp && ev.target.tagName === "SELECT") { const ouverts = [...$("liste").querySelectorAll("details")].map((x) => x.open); rendreArbre(ETAT.listeSoc); $("liste").querySelectorAll("details").forEach((x, i) => { if (ouverts[i] === false) x.open = false; }); }
 }
 ["liste", "pp-liste"].forEach((id) => { $(id).addEventListener("change", suiviNoter); });
 
