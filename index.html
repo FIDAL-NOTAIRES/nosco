@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>NOSCO — Connaissance du client</title>
+<!-- v0.3 (11/12/2026, 22 h 50) : part du capital entre sociétés saisie à la main d'après les statuts, pièce citée, gardée pour toute l'étude -->
 <!-- v0.2 (11/12/2026, 22 h 40) : schéma de détention « à l'américaine » (formes, drapeaux, capital, courant au clic) -->
 <!-- NOSCO v0.1 (11/12/2026) — module commun de connaissance du client de FIDAL Notaires, arbitrages de JFD du 11/12/2026 :
      volet SOCIÉTÉS (organigramme, dirigeants, bénéficiaires effectifs, criblage sur le registre des gels, liste des
@@ -63,6 +64,17 @@ input,select,textarea{font:15px "Segoe UI",sans-serif;padding:8px 10px;border:1p
 .sch-legende span{display:inline-flex;align-items:center;gap:6px}
 .sch-legende svg{flex:none}
 .sch-sources{margin:0;padding:0 14px 10px;font-size:12.5px;color:var(--gris)}
+.sch-bulle{max-height:calc(100% - 20px);overflow:auto}
+.sch-saisies{margin-top:10px;border-top:1px solid var(--trait);padding-top:8px}
+.sch-saisies-titre{font-weight:700;font-size:13px;margin-bottom:4px}
+.sch-saisie{display:grid;grid-template-columns:110px minmax(0,1fr);gap:6px 10px;padding:8px 0;border-bottom:1px solid var(--trait)}
+.sch-saisie:last-child{border-bottom:0}
+.sch-lien{grid-column:1/-1;font-weight:600}
+.sch-saisie label{display:flex;flex-direction:column;gap:2px;font-size:12.5px;color:var(--gris)}
+.sch-saisie input{padding:6px 8px;font-size:14px;width:100%}
+.sch-saisie-act{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.sch-saisie-act .lien{background:none;border:0;padding:0;color:var(--carmin);font:600 13px "Segoe UI",sans-serif;cursor:pointer;text-decoration:underline}
+.sch-msg{font-size:12.5px;color:var(--carmin)}
 .sch-flux{stroke-dasharray:6 14;animation:sch-coule .55s linear infinite}
 .sch-halo{animation:sch-vibre 1.2s ease-in-out infinite}
 @keyframes sch-coule{to{stroke-dashoffset:-20}}
@@ -424,7 +436,7 @@ const $ = (id) => document.getElementById(id);
 const echap = (t) => String(t == null ? "" : t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const STATUTS = [["a_demander", "À demander"], ["demandee", "Demandée"], ["recue", "Reçue"], ["verifiee", "Vérifiée"], ["sans_objet", "Sans objet"]];
 const params = new URLSearchParams(location.search);
-const ETAT = { soc: null, suiviCle: null, pieces: {}, minuterie: null, ppCle: null, ppListe: [] };
+const ETAT = { detention: {}, soc: null, suiviCle: null, pieces: {}, minuterie: null, ppCle: null, ppListe: [] };
 const nomPP = (p) => [p.prenoms, p.nom].filter(Boolean).join(" ");
 const pct = (n) => Number(n).toLocaleString("fr-FR", { maximumFractionDigits: 2 }) + " %";
 
@@ -480,6 +492,7 @@ $("resultats").addEventListener("click", (ev) => { const b = ev.target.closest("
 async function ouvrir(siren) {
   const e = $("etat-recherche"); e.className = "etat"; e.textContent = "Lecture de la société, des sociétés dirigeantes et des bénéficiaires effectifs, criblage (jusqu'à une minute)…";
   try {
+    ETAT.detention = {};
     const d = await api("?siren=" + siren);
     ETAT.soc = d; e.textContent = ""; $("resultats").innerHTML = "";
     try { history.replaceState(null, "", "?siren=" + siren + (params.get("outil") ? "&outil=" + encodeURIComponent(params.get("outil")) : "") + (params.get("retour") ? "&retour=" + encodeURIComponent(params.get("retour")) : "")); } catch (x) {}
@@ -563,7 +576,11 @@ function schemaModele(d) {
       l2: n.introuvable ? "non trouvée à l'annuaire" : formeDe(n.nature_juridique) + (villeDe(n.siege) ? " · " + villeDe(n.siege) : ""),
       fiche: n, enf: [], par: [] };
   });
-  d.organigramme.liens.forEach((l) => { if (N["pm|" + l.de] && N["pm|" + l.vers]) E.push({ a: "pm|" + l.de, b: "pm|" + l.vers, cap: false, qualite: l.qualite || "dirige" }); });
+  // 11/12/2026 (JFD) : la part entre sociétés se saisit à la main d'après les statuts, pièce citée, gardée pour toute l'étude
+  const det = ETAT.detention || {}, vus = {};
+  d.organigramme.liens.forEach((l) => { if (!N["pm|" + l.de] || !N["pm|" + l.vers]) return; const k = l.de + ">" + l.vers;
+    if (vus[k]) { if (l.qualite && !vus[k].qualite.includes(l.qualite)) vus[k].qualite += ", " + l.qualite; return; }
+    const s = det[k]; vus[k] = { a: "pm|" + l.de, b: "pm|" + l.vers, cle: k, cap: !!s, p: s ? s.pct : null, saisie: s || null, qualite: l.qualite || "dirige" }; E.push(vus[k]); });
   const maxR = Math.max(0, ...Object.values(N).map((n) => n.rang)), rangP = maxR + 1;
   (d.beneficiaires || []).forEach((b) => {
     const id = "pp|" + cleNom(b);
@@ -658,10 +675,19 @@ function schemaBulle() {
   } else {
     const f = n.fiche || {};
     lignes.push(n.t === "sp" ? "Société de personnes" : n.t === "sc" ? "Société de capitaux" : "Autre entité", (f.siren ? "SIREN " + f.siren : "") + (f.siege ? " — " + f.siege : ""));
-    const vers = n.enf.map((e) => (e.cap ? pct(e.p) : e.qualite) + " de " + SCH.m.N[e.b].nom);
-    if (vers.length) lignes.push(vers.join(" ; "));
   }
-  b.innerHTML = '<button type="button" class="fermer" aria-label="Fermer">×</button><b>' + echap(n.nom) + "</b>" + lignes.filter(Boolean).map((l) => "<div>" + echap(l) + "</div>").join("") + (C ? '<div style="margin-top:4px">' + pastilleGel(C) + "</div>" : "");
+  const liensSoc = SCH.m.E.filter((e) => e.cle && (e.a === n.id || e.b === n.id));
+  const saisie = liensSoc.map((e) => { const A = SCH.m.N[e.a], B = SCH.m.N[e.b], s = e.saisie || {};
+    return '<form class="sch-saisie" data-cle="' + echap(e.cle) + '"><div class="sch-lien">' + echap(A.nom) + " → " + echap(B.nom) + '<span class="ref">' + echap(e.qualite) + (s.par ? " — part saisie par " + echap(s.par) + (s.le ? " le " + new Date(s.le).toLocaleDateString("fr-FR") : "") : "") + "</span></div>"
+      + '<label>Part du capital<input type="number" name="pct" min="0.01" max="100" step="0.01" inputmode="decimal" value="' + (s.pct != null ? s.pct : "") + '" placeholder="%"></label>'
+      + '<label>Pièce justificative<input type="text" name="piece" maxlength="160" value="' + echap(s.piece || "") + '" placeholder="Statuts à jour du …, art. …"></label>'
+      + '<div class="sch-saisie-act"><button type="submit" class="btn-petit">Enregistrer</button>' + (e.saisie ? '<button type="button" class="lien" data-effacer>Effacer la part</button>' : "") + '<span class="sch-msg"></span></div></form>'; }).join("");
+  b.innerHTML = '<button type="button" class="fermer" aria-label="Fermer">×</button><b>' + echap(n.nom) + "</b>" + lignes.filter(Boolean).map((l) => "<div>" + echap(l) + "</div>").join("") + (C ? '<div style="margin-top:4px">' + pastilleGel(C) + "</div>" : "")
+    + (saisie ? '<div class="sch-saisies"><div class="sch-saisies-titre">Détention entre sociétés (d\'après les statuts)</div>' + saisie + "</div>" : "");
+  b.querySelectorAll(".sch-saisie").forEach((fo) => {
+    fo.addEventListener("submit", (ev) => { ev.preventDefault(); detentionNoter(fo, false); });
+    const ef = fo.querySelector("[data-effacer]"); if (ef) ef.addEventListener("click", () => detentionNoter(fo, true));
+  });
   b.hidden = false;
   b.querySelector(".fermer").addEventListener("click", () => { SCH.choix = null; schemaDessiner(); schemaBulle(); });
 }
@@ -675,11 +701,32 @@ function schemaZoom(f, mx, my) {
   const s = $("organigramme"); if (mx == null) { mx = s.clientWidth / 2; my = s.clientHeight / 2; }
   const v = SCH.vue, k = Math.min(4, Math.max(0.2, v.k * f)); v.x = mx - ((mx - v.x) * k) / v.k; v.y = my - ((my - v.y) * k) / v.k; v.k = k; schemaApplique();
 }
+function schemaSources() {
+  const parts = (SCH.m ? SCH.m.E : []).filter((e) => e.saisie).map((e) => SCH.m.N[e.a].nom + " → " + SCH.m.N[e.b].nom + " : " + pct(e.saisie.pct) + " — " + e.saisie.piece + (e.saisie.par ? " (saisi par " + e.saisie.par + (e.saisie.le ? " le " + new Date(e.saisie.le).toLocaleDateString("fr-FR") : "") + ")" : ""));
+  $("sch-sources").innerHTML = "Sources : annuaire des entreprises (forme, siège, dirigeants) ; registre des bénéficiaires effectifs (INPI, accès réservé, part déclarée)."
+    + (parts.length ? " Parts entre sociétés saisies d'après les pièces : " + parts.map(echap).join(" ; ") + "." : "")
+    + " Un trait pointillé entre sociétés est un mandat : la part n'y est pas encore saisie (elle n'est pas publique ; elle se lit dans les statuts).";
+}
+// enregistrement d'une part entre sociétés (gardée pour toute l'étude, avec la pièce et l'auteur)
+async function detentionNoter(fo, effacer) {
+  const cle = fo.dataset.cle, msg = fo.querySelector(".sch-msg"), p = Number(String(fo.pct.value).replace(",", ".")), piece = fo.piece.value.trim();
+  if (!effacer) {
+    if (!(p > 0 && p <= 100)) { msg.textContent = "Part entre 0,01 et 100 %."; return; }
+    if (piece.length < 4) { msg.textContent = "Citez la pièce (statuts, liste des associés…)."; fo.piece.focus(); return; }
+  }
+  msg.textContent = "Enregistrement…";
+  try {
+    const r = await api("", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "detention", cle: ETAT.soc.societe.siren, lien: cle, pct: effacer ? null : p, piece }) });
+    ETAT.detention = r.detention || {};
+    const choix = SCH.choix, vue = { ...SCH.vue };
+    SCH.m = schemaModele(ETAT.soc); SCH.choix = choix; SCH.vue = vue; schemaDessiner(); schemaBulle(); schemaSources();
+  } catch (x) { msg.textContent = "Refusé : " + x.message; }
+}
 function dessiner(d) {
   SCH.d = d; SCH.choix = null; SCH.m = schemaModele(d);
   $("sch-titre").textContent = d.societe.denomination + " — structure de détention";
   $("sch-date").textContent = "Situation au " + new Date(d.interroge_le || Date.now()).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
-  $("sch-sources").textContent = "Sources : annuaire des entreprises (forme, siège, dirigeants) ; registre des bénéficiaires effectifs (INPI, accès réservé, part déclarée). Les traits pointillés entre sociétés sont des mandats : la répartition du capital entre sociétés n'est pas publique et se complète d'après les statuts.";
+  schemaSources();
   schemaDessiner(); schemaBulle(); schemaAjuste();
 }
 (function schemaGestes() {
@@ -703,7 +750,8 @@ function dessiner(d) {
 // ---------- suivi des vérifications, gardé pour toute l'étude ----------
 async function suiviCharger(cle, liste, cible, etatId) {
   ETAT.suiviCle = cle; ETAT.pieces = {};
-  try { const d = await api("?suivi=" + encodeURIComponent(cle)); ETAT.pieces = d.pieces || {}; $(etatId).textContent = d.base === false ? "Base non branchée : l'état des vérifications n'est pas gardé." : d.maj ? "Dernière mise à jour le " + new Date(d.maj).toLocaleString("fr-FR") + (d.par ? " par " + d.par : "") + "." : "Aucune vérification enregistrée pour l'instant."; }
+  try { const d = await api("?suivi=" + encodeURIComponent(cle)); ETAT.pieces = d.pieces || {};
+    if (cible === "liste") { ETAT.detention = d.detention || {}; if (ETAT.soc && Object.keys(ETAT.detention).length) dessiner(ETAT.soc); } $(etatId).textContent = d.base === false ? "Base non branchée : l'état des vérifications n'est pas gardé." : d.maj ? "Dernière mise à jour le " + new Date(d.maj).toLocaleString("fr-FR") + (d.par ? " par " + d.par : "") + "." : "Aucune vérification enregistrée pour l'instant."; }
   catch (x) { $(etatId).textContent = "État des vérifications illisible : " + x.message; }
   rendreListe(liste, cible, cible === "liste");
 }
