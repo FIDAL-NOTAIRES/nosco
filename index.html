@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>NOSCO — Connaissance du client</title>
+<!-- v0.4 (11/12/2026, 23 h) : ajout à la main, par SIREN, d'un associé société sans mandat (part et pièce obligatoires) -->
 <!-- v0.3 (11/12/2026, 22 h 50) : part du capital entre sociétés saisie à la main d'après les statuts, pièce citée, gardée pour toute l'étude -->
 <!-- v0.2 (11/12/2026, 22 h 40) : schéma de détention « à l'américaine » (formes, drapeaux, capital, courant au clic) -->
 <!-- NOSCO v0.1 (11/12/2026) — module commun de connaissance du client de FIDAL Notaires, arbitrages de JFD du 11/12/2026 :
@@ -581,6 +582,12 @@ function schemaModele(d) {
   d.organigramme.liens.forEach((l) => { if (!N["pm|" + l.de] || !N["pm|" + l.vers]) return; const k = l.de + ">" + l.vers;
     if (vus[k]) { if (l.qualite && !vus[k].qualite.includes(l.qualite)) vus[k].qualite += ", " + l.qualite; return; }
     const s = det[k]; vus[k] = { a: "pm|" + l.de, b: "pm|" + l.vers, cle: k, cap: !!s, p: s ? s.pct : null, saisie: s || null, qualite: l.qualite || "dirige" }; E.push(vus[k]); });
+  // 11/12/2026 : associés sociétés ajoutés à la main par SIREN (sans mandat, donc absents de l'annuaire des dirigeants)
+  for (let tour = 0; tour < 4; tour++) Object.entries(det).forEach(([k, s]) => {
+    const [de, vers] = k.split(">"); if (vus[k] || !N["pm|" + vers] || !s.ajout) return;
+    if (!N["pm|" + de]) N["pm|" + de] = { id: "pm|" + de, t: natureDe(s.nj), nom: s.nom || "SIREN " + de, rang: N["pm|" + vers].rang + 1, pays: /^(31|32)/.test(String(s.nj || "")) ? "?" : "FR",
+      l2: formeDe(s.nj) + (villeDe(s.siege) ? " · " + villeDe(s.siege) : ""), fiche: { siren: de, siege: s.siege || "", nature_juridique: s.nj }, ajoute: true, enf: [], par: [] };
+    vus[k] = { a: "pm|" + de, b: "pm|" + vers, cle: k, cap: true, p: s.pct, saisie: s, qualite: "associé (ajouté à la main)" }; E.push(vus[k]); });
   const maxR = Math.max(0, ...Object.values(N).map((n) => n.rang)), rangP = maxR + 1;
   (d.beneficiaires || []).forEach((b) => {
     const id = "pp|" + cleNom(b);
@@ -681,10 +688,16 @@ function schemaBulle() {
     return '<form class="sch-saisie" data-cle="' + echap(e.cle) + '"><div class="sch-lien">' + echap(A.nom) + " → " + echap(B.nom) + '<span class="ref">' + echap(e.qualite) + (s.par ? " — part saisie par " + echap(s.par) + (s.le ? " le " + new Date(s.le).toLocaleDateString("fr-FR") : "") : "") + "</span></div>"
       + '<label>Part du capital<input type="number" name="pct" min="0.01" max="100" step="0.01" inputmode="decimal" value="' + (s.pct != null ? s.pct : "") + '" placeholder="%"></label>'
       + '<label>Pièce justificative<input type="text" name="piece" maxlength="160" value="' + echap(s.piece || "") + '" placeholder="Statuts à jour du …, art. …"></label>'
-      + '<div class="sch-saisie-act"><button type="submit" class="btn-petit">Enregistrer</button>' + (e.saisie ? '<button type="button" class="lien" data-effacer>Effacer la part</button>' : "") + '<span class="sch-msg"></span></div></form>'; }).join("");
+      + '<div class="sch-saisie-act"><button type="submit" class="btn-petit">Enregistrer</button>' + (e.saisie ? '<button type="button" class="lien" data-effacer>' + (e.saisie.ajout ? "Retirer cet associé" : "Effacer la part") + "</button>" : "") + '<span class="sch-msg"></span></div></form>'; }).join("")
+    + (n.t !== "pp" ? '<form class="sch-saisie sch-ajout"><div class="sch-lien">Ajouter un associé société de ' + echap(n.nom) + '<span class="ref">pour une société qui détient des parts sans être dirigeante</span></div>'
+      + '<label>SIREN<input type="text" name="siren" inputmode="numeric" maxlength="11" placeholder="9 chiffres"></label>'
+      + '<label>Part du capital<input type="number" name="pct" min="0.01" max="100" step="0.01" inputmode="decimal" placeholder="%"></label>'
+      + '<label style="grid-column:1/-1">Pièce justificative<input type="text" name="piece" maxlength="160" placeholder="Statuts à jour du …, art. …"></label>'
+      + '<div class="sch-saisie-act"><button type="submit" class="btn-petit">Ajouter</button><span class="sch-msg"></span></div></form>' : "");
   b.innerHTML = '<button type="button" class="fermer" aria-label="Fermer">×</button><b>' + echap(n.nom) + "</b>" + lignes.filter(Boolean).map((l) => "<div>" + echap(l) + "</div>").join("") + (C ? '<div style="margin-top:4px">' + pastilleGel(C) + "</div>" : "")
     + (saisie ? '<div class="sch-saisies"><div class="sch-saisies-titre">Détention entre sociétés (d\'après les statuts)</div>' + saisie + "</div>" : "");
-  b.querySelectorAll(".sch-saisie").forEach((fo) => {
+  const fa = b.querySelector(".sch-ajout"); if (fa) fa.addEventListener("submit", (ev) => { ev.preventDefault(); associeAjouter(fa, n); });
+  b.querySelectorAll(".sch-saisie:not(.sch-ajout)").forEach((fo) => {
     fo.addEventListener("submit", (ev) => { ev.preventDefault(); detentionNoter(fo, false); });
     const ef = fo.querySelector("[data-effacer]"); if (ef) ef.addEventListener("click", () => detentionNoter(fo, true));
   });
@@ -708,6 +721,23 @@ function schemaSources() {
     + " Un trait pointillé entre sociétés est un mandat : la part n'y est pas encore saisie (elle n'est pas publique ; elle se lit dans les statuts).";
 }
 // enregistrement d'une part entre sociétés (gardée pour toute l'étude, avec la pièce et l'auteur)
+async function associeAjouter(fo, n) {
+  const msg = fo.querySelector(".sch-msg"), siren = fo.siren.value.replace(/\D/g, ""), p = Number(String(fo.pct.value).replace(",", ".")), piece = fo.piece.value.trim();
+  const vers = n.fiche && n.fiche.siren;
+  if (siren.length !== 9) { msg.textContent = "SIREN de 9 chiffres."; return; }
+  if (siren === vers) { msg.textContent = "Une société ne peut s'ajouter à elle-même."; return; }
+  if (!(p > 0 && p <= 100)) { msg.textContent = "Part entre 0,01 et 100 %."; return; }
+  if (piece.length < 4) { msg.textContent = "Citez la pièce (statuts, liste des associés…)."; return; }
+  msg.textContent = "Recherche de la société…";
+  try {
+    const r = await api("?q=" + siren), x = (r.resultats || []).find((y) => y.siren === siren);
+    if (!x) { msg.textContent = "SIREN introuvable à l'annuaire des entreprises."; return; }
+    msg.textContent = "Enregistrement…";
+    const d = await api("", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "detention", cle: ETAT.soc.societe.siren, lien: siren + ">" + vers, pct: p, piece, ajout: true, nom: x.denomination, nj: x.nature_juridique, siege: x.siege }) });
+    ETAT.detention = d.detention || {};
+    const vue = { ...SCH.vue }; SCH.m = schemaModele(ETAT.soc); SCH.choix = "pm|" + siren; SCH.vue = vue; schemaDessiner(); schemaBulle(); schemaSources();
+  } catch (e) { msg.textContent = "Refusé : " + e.message; }
+}
 async function detentionNoter(fo, effacer) {
   const cle = fo.dataset.cle, msg = fo.querySelector(".sch-msg"), p = Number(String(fo.pct.value).replace(",", ".")), piece = fo.piece.value.trim();
   if (!effacer) {
