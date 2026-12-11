@@ -36,6 +36,11 @@ input,select,textarea{font:15px "Segoe UI",sans-serif;padding:8px 10px;border:1p
 .resultats button{display:flex;justify-content:space-between;gap:12px;text-align:left;border:1px solid var(--trait);background:#fff;border-radius:10px;padding:10px 12px;cursor:pointer;font:14px "Segoe UI",sans-serif;color:var(--nuit)}
 .resultats button:hover{border-color:var(--canard)}
 .resultats small{color:var(--gris)}
+.resultats button.choisie{border:2px solid var(--canard);cursor:default;background:#f3f9f9}
+.choix-actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:4px}
+.resultats .choix-actions .btn{display:inline-block;border:0;background:var(--canard);color:#fff;font:600 14px "Segoe UI",sans-serif;padding:9px 18px;min-height:40px}
+.resultats .choix-actions .btn:hover{filter:brightness(1.08)}
+.choix-actions .lien{background:none;border:0;padding:0;color:var(--canard);font:600 14px "Segoe UI",sans-serif;cursor:pointer;text-decoration:underline}
 .grille{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:14px}
 @media(max-width:900px){.grille{grid-template-columns:1fr}.tete{flex-wrap:wrap}.tete .droite{margin-left:0}}
 .fig{position:relative;min-height:160px;border:1px solid var(--trait);border-radius:12px;background:#FAFBFC;overflow:auto}
@@ -389,10 +394,27 @@ $("f-recherche").addEventListener("submit", async (ev) => {
   try {
     const d = await api("?q=" + encodeURIComponent(t));
     e.textContent = d.resultats.length ? d.resultats.length + " société(s) : choisissez la bonne." : "Aucune société trouvée.";
-    $("resultats").innerHTML = d.resultats.map((x) => '<button type="button" data-s="' + echap(x.siren) + '"><span><b>' + echap(x.denomination) + '</b><br><small>' + echap(x.siege) + '</small></span><small>' + echap(x.siren) + (x.active ? "" : " — fermée") + '</small></button>').join("");
+    RESULTATS = d.resultats; resultatsAfficher();
   } catch (x) { e.className = "etat err"; e.textContent = x.message; }
 });
-$("resultats").addEventListener("click", (ev) => { const b = ev.target.closest("button[data-s]"); if (b) ouvrir(b.dataset.s); });
+/* 11/12/2026 (JFD) : comme dans VITIS, un clic sur une société ne garde qu'elle à l'écran ; « Valider la recherche » lance la lecture */
+let RESULTATS = [];
+const carteSoc = (x, choisie) => '<button type="button" data-s="' + echap(x.siren) + '"' + (choisie ? ' class="choisie" disabled' : "") + '><span><b>' + echap(x.denomination) + '</b><br><small>' + echap(x.siege) + '</small></span><small>' + echap(x.siren) + (x.active ? "" : " — fermée") + '</small></button>';
+function resultatsAfficher() {
+  const e = $("etat-recherche"); e.className = "etat";
+  e.textContent = RESULTATS.length ? RESULTATS.length + " société(s) : choisissez la bonne." : "Aucune société trouvée.";
+  $("resultats").innerHTML = RESULTATS.map((x) => carteSoc(x, false)).join("");
+}
+function societeChoisir(siren) {
+  const x = RESULTATS.find((r) => r.siren === siren); if (!x) return;
+  $("etat-recherche").textContent = "";
+  $("resultats").innerHTML = carteSoc(x, true) + '<div class="choix-actions"><button type="button" class="btn" id="b-valider">Valider la recherche</button>'
+    + (RESULTATS.length > 1 ? '<button type="button" class="lien" id="b-changer">Changer de société</button>' : "") + "</div>";
+  $("b-valider").addEventListener("click", () => ouvrir(siren));
+  const c = $("b-changer"); if (c) c.addEventListener("click", resultatsAfficher);
+  $("b-valider").focus();
+}
+$("resultats").addEventListener("click", (ev) => { const b = ev.target.closest("button[data-s]:not(.choisie)"); if (b) societeChoisir(b.dataset.s); });
 
 // ---------- dossier d'une société ----------
 async function ouvrir(siren) {
