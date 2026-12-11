@@ -261,6 +261,10 @@ export default async function handler(req, res) {
           if (!(p > 0 && p <= 100)) return res.status(400).json({ erreur: 'part entre 0,01 et 100 %' });
           if (piece.length < 4) return res.status(400).json({ erreur: 'pièce justificative à citer' });
           detention[lien] = { pct: p, piece, par: nomQui.slice(0, 60), le: new Date().toISOString().slice(0, 10) };
+          // 11/12/2026 (v0.4) : associé société ajouté à la main par SIREN (absent des dirigeants) : identité gardée pour le dessin
+          const ancien = (l[0] && l[0].etat && l[0].etat.detention && l[0].etat.detention[lien]) || {};
+          if (c.ajout || ancien.ajout) Object.assign(detention[lien], { ajout: true, nom: String(c.nom || ancien.nom || '').slice(0, 120),
+            nj: String(c.nj || ancien.nj || '').replace(/\D/g, '').slice(0, 6), siege: String(c.siege || ancien.siege || '').slice(0, 160) });
         }
         await sql`INSERT INTO nosco_suivi (cle, maj, par, etat) VALUES (${cle}, now(), ${nomQui}, ${JSON.stringify({ detention })}::jsonb)
           ON CONFLICT (cle) DO UPDATE SET maj = now(), par = EXCLUDED.par, etat = nosco_suivi.etat || EXCLUDED.etat`;
