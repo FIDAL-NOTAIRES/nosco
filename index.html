@@ -1,0 +1,597 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NOSCO — Connaissance du client</title>
+<!-- NOSCO v0.1 (11/12/2026) — module commun de connaissance du client de FIDAL Notaires, arbitrages de JFD du 11/12/2026 :
+     volet SOCIÉTÉS (organigramme, dirigeants, bénéficiaires effectifs, criblage sur le registre des gels, liste des
+     vérifications suivie) et volet PERSONNES PHYSIQUES (fiche, déclaration PPE, criblage, liste). Appelé par les autres
+     outils par son adresse : ?siren=123456789 (et &outil=marteau&retour=… pour revenir). Sans criblage Dow Jones (à venir). -->
+<style>
+:root{--nuit:#0F2238;--canard:#33838B;--cyan:#6DD5DC;--carmin:#A01040;--orange:#B25F00;--vert:#1F7A4D;--fond:#F2F4F7;--trait:#D9DEE5;--gris:#5C6B7A;--blanc:#fff}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--fond);color:var(--nuit);font:15px/1.5 "Segoe UI",system-ui,sans-serif}
+.page{width:min(1240px,94vw);margin:0 auto;padding:18px 0 40px}
+.tete{display:flex;align-items:center;gap:18px;background:var(--blanc);border:1px solid var(--trait);border-radius:16px;padding:14px 20px;margin-bottom:16px}
+.marque{display:flex;align-items:center;gap:10px;font:700 13px/1.1 "Segoe UI",sans-serif;letter-spacing:.18em}
+.marque i{display:block;width:1px;height:30px;background:var(--nuit);transform:skewX(-18deg)}
+.tete .titre h1{margin:0;font:600 30px/1 Georgia,serif;letter-spacing:.06em}
+.tete .titre p{margin:3px 0 0;font-size:11.5px;letter-spacing:.22em;text-transform:uppercase;color:var(--gris)}
+.tete .droite{margin-left:auto;display:flex;gap:10px;align-items:center}
+.onglets{display:flex;gap:6px;margin-bottom:14px}
+.onglets button{border:1px solid var(--trait);background:var(--blanc);color:var(--nuit);border-radius:20px;padding:8px 18px;font:600 14px "Segoe UI",sans-serif;cursor:pointer}
+.onglets button[aria-pressed=true]{background:var(--nuit);color:#fff;border-color:var(--nuit)}
+.carte{background:var(--blanc);border:1px solid var(--trait);border-radius:14px;padding:18px 20px;margin-bottom:14px}
+.carte h2{margin:0 0 10px;font:600 19px/1.2 Georgia,serif}
+.carte h3{margin:14px 0 6px;font-size:14px;letter-spacing:.04em;text-transform:uppercase;color:var(--gris)}
+.aide{color:var(--gris);font-size:13px;margin:4px 0 10px}
+.btn{border:0;border-radius:8px;background:var(--canard);color:#fff;font:600 14px "Segoe UI",sans-serif;padding:9px 16px;cursor:pointer;min-height:40px}
+.btn.clair{background:#fff;color:var(--nuit);border:1px solid var(--trait)}
+.btn:disabled{opacity:.5;cursor:default}
+input,select,textarea{font:15px "Segoe UI",sans-serif;padding:8px 10px;border:1px solid var(--trait);border-radius:8px;background:#fff;color:var(--nuit)}
+.ligne{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.ligne input[type=search]{flex:1 1 320px}
+.resultats{margin-top:10px;display:grid;gap:6px}
+.resultats button{display:flex;justify-content:space-between;gap:12px;text-align:left;border:1px solid var(--trait);background:#fff;border-radius:10px;padding:10px 12px;cursor:pointer;font:14px "Segoe UI",sans-serif;color:var(--nuit)}
+.resultats button:hover{border-color:var(--canard)}
+.resultats small{color:var(--gris)}
+.grille{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:14px}
+@media(max-width:900px){.grille{grid-template-columns:1fr}.tete{flex-wrap:wrap}.tete .droite{margin-left:0}}
+.fig{position:relative;min-height:160px;border:1px solid var(--trait);border-radius:12px;background:#FAFBFC;overflow:auto}
+.fig svg{display:block}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--trait);vertical-align:top}
+th{font-size:12px;letter-spacing:.05em;text-transform:uppercase;color:var(--gris);font-weight:600}
+.scroll{overflow-x:auto}
+.pastille{display:inline-block;padding:2px 9px;border-radius:12px;font-size:12px;font-weight:600;white-space:nowrap}
+.p-ok{background:#E4F3EA;color:var(--vert)}.p-alerte{background:#FBE5EC;color:var(--carmin)}.p-gris{background:#EEF1F4;color:var(--gris)}.p-orange{background:#FFF1E0;color:var(--orange)}
+.etat{font-size:13.5px;color:var(--gris);margin-top:8px}
+.etat.err{color:var(--carmin);font-weight:600}
+.avert{border-left:4px solid var(--orange);background:#FFF8EF;padding:8px 12px;border-radius:6px;font-size:13px;margin:10px 0}
+.liste td select{padding:5px 8px;font-size:13.5px}
+.liste td input[type=date]{padding:4px 6px;font-size:13px}
+.ref{display:block;color:var(--gris);font-size:12px}
+.form{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px 14px}
+.form label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--gris)}
+.form label input,.form label select,.form label textarea{color:var(--nuit)}
+.vigilance{font:600 16px Georgia,serif;margin-top:12px}
+.imprime{display:none}
+@media print{
+  body{background:#fff}.tete .droite,.onglets,.pas-imprime,#acces-voile,#fidal-intro{display:none!important}
+  .carte{border:0;padding:0;break-inside:avoid}.page{width:100%}.imprime{display:block}.saut{break-before:page}
+}
+</style>
+<style>
+  /* 11/12/2026 : voile d'accès CARNET, repris de MARTEAU (couleurs écrites en dur : indépendant de la feuille de l'outil) */
+  #acces-voile{position:fixed;inset:0;z-index:100000;background:#F4F5F7;display:flex;align-items:center;justify-content:center;padding:20px;font:15px/1.5 "Segoe UI",system-ui,sans-serif}
+  #acces-voile[hidden]{display:none}
+  .acces-carte{width:100%;max-width:400px;background:#fff;border:1px solid #DADFE4;border-top:4px solid #0F2238;border-radius:12px;padding:22px 24px;color:#0F2238;box-shadow:0 12px 32px rgba(15,34,56,.12)}
+  .acces-carte h2{margin:0 0 4px;font-family:Georgia,serif;font-size:22px;font-weight:600;letter-spacing:.5px;color:#0F2238}
+  .acces-carte .acces-msg{margin:0 0 12px;font-size:13.5px;line-height:1.45;color:#1B1F24}
+  .acces-carte .acces-err{margin:0 0 10px;font-size:13px;color:#A01040;font-weight:600}
+  .acces-carte label{display:block;margin:10px 0 3px;font-size:11px;letter-spacing:.6px;text-transform:uppercase;color:#5C6670}
+  .acces-carte input{width:100%;max-width:none;box-sizing:border-box;padding:8px 10px;border:1px solid #DADFE4;border-radius:8px;font:inherit;font-size:14px;background:#fff;color:#0F2238}
+  .acces-carte .acces-actions{margin-top:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .acces-carte button{padding:8px 16px;min-height:0;border:0;border-radius:8px;background:#0F2238;color:#fff;font:inherit;font-weight:600;cursor:pointer}
+  .acces-carte button[disabled]{opacity:.5;cursor:wait}
+  .acces-carte a{color:#0F2238;font-size:13px}
+  #acces-bandeau{position:fixed;left:12px;bottom:12px;z-index:9000;padding:6px 10px;border-left:4px solid #B8650F;background:#FFF4E8;font-size:12.5px;color:#0F2238;border-radius:3px}
+</style>
+  <script src="https://connexion-omega.vercel.app/bandeau.js" defer></script>
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="tete">
+    <div class="marque">FIDAL <i></i> NOTAIRES</div>
+    <div class="titre"><h1>NOSCO</h1><p>Connaissance du client</p></div>
+    <div class="droite"><a id="retour" class="btn clair" hidden>Retour à l'outil</a><button class="btn clair" id="b-imprimer" type="button">Imprimer la fiche (PDF)</button></div>
+  </header>
+  <nav class="onglets" aria-label="Volets">
+    <button type="button" data-v="societe" aria-pressed="true">Société</button>
+    <button type="button" data-v="personne" aria-pressed="false">Personne physique</button>
+  </nav>
+
+  <!-- ============ VOLET SOCIÉTÉ ============ -->
+  <section id="v-societe">
+    <div class="carte pas-imprime">
+      <h2>Trouver la société</h2>
+      <form class="ligne" id="f-recherche"><input type="search" id="q" placeholder="Dénomination ou SIREN" autocomplete="off" required><button class="btn">Chercher</button></form>
+      <div class="resultats" id="resultats"></div>
+      <p class="etat" id="etat-recherche"></p>
+    </div>
+    <div id="dossier" hidden>
+      <div class="carte">
+        <h2 id="soc-titre"></h2>
+        <p class="aide" id="soc-meta"></p>
+        <div class="avert" id="soc-avert"></div>
+      </div>
+      <div class="grille">
+        <div class="carte">
+          <h2>Organigramme</h2>
+          <p class="aide">Sociétés dirigeantes (indice de contrôle) au-dessus, bénéficiaires effectifs avec leur part du capital et des droits de vote.</p>
+          <div class="fig" id="organigramme"></div>
+        </div>
+        <div class="carte">
+          <h2>Criblage — registre national des gels</h2>
+          <div class="scroll"><table><thead><tr><th>Nom</th><th>Résultat</th></tr></thead><tbody id="criblage"></tbody></table></div>
+          <p class="etat" id="gel-date"></p>
+        </div>
+      </div>
+      <div class="carte">
+        <h2>Dirigeants et bénéficiaires effectifs</h2>
+        <div class="scroll"><table><thead><tr><th>Personne</th><th>Qualité</th><th>Capital</th><th>Droits de vote</th><th>Naissance</th></tr></thead><tbody id="personnes"></tbody></table></div>
+        <p class="etat" id="be-etat"></p>
+      </div>
+      <div class="carte saut">
+        <h2>Vérifications à mener</h2>
+        <p class="aide">Liste proposée par NOSCO à partir de ce qui a été trouvé ; l'état de chaque pièce est gardé pour toute l'étude.</p>
+        <div class="scroll"><table class="liste"><thead><tr><th>Pour</th><th>Pièce ou contrôle</th><th>État</th><th>Date</th></tr></thead><tbody id="liste"></tbody></table></div>
+        <p class="etat" id="etat-suivi"></p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ VOLET PERSONNE PHYSIQUE ============ -->
+  <section id="v-personne" hidden>
+    <div class="carte">
+      <h2>Personne physique</h2>
+      <p class="aide">Rien de cette fiche n'est envoyé ni gardé en ligne : seuls le criblage (nom et prénoms) et l'état des vérifications, sous la référence du dossier, partent au serveur. Imprimez la fiche pour la classer au dossier.</p>
+      <form class="form" id="f-pp" autocomplete="off">
+        <label>Référence du dossier<input id="pp-ref" placeholder="ex. 2026-0007 ou numéro Kivia" required></label>
+        <label>Rôle dans l'opération<select id="pp-role"><option>Vendeur</option><option>Acquéreur</option><option>Donateur</option><option>Donataire</option><option>Emprunteur</option><option>Associé, souscripteur</option><option>Mandataire</option><option>Autre</option></select></label>
+        <label>Nom<input id="pp-nom" required></label>
+        <label>Prénoms<input id="pp-prenoms" required></label>
+        <label>Date de naissance<input id="pp-naissance" type="date"></label>
+        <label>Lieu de naissance<input id="pp-lieu"></label>
+        <label>Nationalité<input id="pp-nationalite"></label>
+        <label>Pays de résidence<input id="pp-pays" value="France"></label>
+        <label>Profession<input id="pp-profession"></label>
+        <label>Pièce d'identité<select id="pp-piece"><option value="">—</option><option>Carte nationale d'identité</option><option>Passeport</option><option>Titre de séjour</option><option>Autre document officiel avec photographie</option></select></label>
+        <label>Validité de la pièce<input id="pp-validite" type="date"></label>
+        <label>Personne politiquement exposée<select id="pp-ppe"><option value="non">Non</option><option value="oui">Oui, elle-même</option><option value="proche">Oui, un proche ou un associé étroit</option><option value="inconnu">Non déclaré</option></select></label>
+        <label style="grid-column:1/-1">Objet de l'opération et origine des fonds<textarea id="pp-fonds" rows="2"></textarea></label>
+      </form>
+      <div class="ligne pas-imprime" style="margin-top:12px"><button class="btn" id="b-pp" type="button">Cribler et dresser la liste</button></div>
+      <p class="vigilance" id="pp-vigilance"></p>
+      <p class="etat" id="pp-gel"></p>
+    </div>
+    <div class="carte" id="pp-bloc-liste" hidden>
+      <h2>Vérifications à mener</h2>
+      <div class="scroll"><table class="liste"><thead><tr><th>Pièce ou contrôle</th><th>État</th><th>Date</th></tr></thead><tbody id="pp-liste"></tbody></table></div>
+      <p class="etat" id="pp-etat-suivi"></p>
+    </div>
+  </section>
+  <p class="aide imprime" id="pied-impression"></p>
+</div>
+<div id="acces-voile"><div class="acces-carte" id="acces-carte"><h2>NOSCO</h2><p class="acces-msg">Vérification de votre accès…</p></div></div>
+<script>
+/* NOSCO, 11/12/2026 : connexion CARNET COMPLÈTE, reprise de TRENTE (arbitrage du 10/12 pour CARTO et TRENTE) : initiales et mot de passe de PLATEFORME,
+   code du téléphone, connexion unique par PLATEFORME (?retour=), plage d'accès 8 h - 19 h, écran de fermeture et accès d'urgence.
+   Voile repris tel quel de TRENTE (lui-même repris de VITIS). */
+const ACCES = { CARNET: "https://carnet-ivory.vercel.app/api/carnet", OUTIL: "nosco", OUTILS: ["nosco","marteau","vitis","fusion","copro"], PLATEFORME: "https://phare-ashy.vercel.app/", CLE: "nosco.acces", POSTE: "nosco.poste", REPLI_MS: 7 * 864e5 };
+window.ACCES_NOSCO = { verifie: false, niveau: 0, personne: null };
+function accesEchap(t){ return String(t == null ? "" : t).replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+function accesLire(){ try{ return JSON.parse(localStorage.getItem(ACCES.CLE) || "null"); }catch(e){ return null; } }
+function accesGarder(o){ try{ if(o) localStorage.setItem(ACCES.CLE, JSON.stringify(o)); else localStorage.removeItem(ACCES.CLE); }catch(e){} }
+function accesPoste(v){ try{ if(v === undefined) return localStorage.getItem(ACCES.POSTE) || ""; if(v) localStorage.setItem(ACCES.POSTE, v); }catch(e){} return ""; }
+async function accesCarnet(action, corps){
+  let r;
+  try{ r = await fetch(ACCES.CARNET, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(Object.assign({action}, corps || {}))}); }
+  catch(e){ const x = new Error("Le service de connexion ne répond pas."); x.muet = true; throw x; }
+  const d = await r.json().catch(() => ({}));
+  if(!r.ok){ const x = new Error(d.erreur || ("Erreur " + r.status)); x.code = r.status; x.donnees = d; if(r.status >= 500) x.muet = true; throw x; }
+  return d;
+}
+/* envoi 87 (07/12/2026) : appels au serveur sous la garde de CARNET (repris de FUSION). /api/entreprises (dossiers, versions,
+   notes, listes, annuaire) vérifie désormais la personne : chaque appel porte sa connexion (en-tête X-Carnet-Jeton) et attend
+   que le voile soit levé ; connexion expirée en cours de travail : l'écran de connexion revient par-dessus la page, rien n'est
+   perdu, et l'appel repart seul une fois la personne reconnectée. */
+function accesAttendre(){
+  if(window.ACCES_OUVERT) return Promise.resolve();
+  if(!window.ACCES_PRET) window.ACCES_PRET = new Promise((r) => { window.ACCES_PRET_OK = r; });
+  return window.ACCES_PRET;
+}
+function accesMarquerOuvert(){
+  window.ACCES_OUVERT = true;
+  const ok = window.ACCES_PRET_OK; window.ACCES_PRET = null; window.ACCES_PRET_OK = null;
+  if(ok) ok();
+}
+function accesJeton(){ const g = accesLire(); return g && g.jeton ? g.jeton : ""; }
+async function accesAppel(url, options){
+  let jeton = "";
+  const envoi = async () => {
+    await accesAttendre();
+    const o = Object.assign({}, options || {}); o.headers = Object.assign({}, o.headers || {});
+    jeton = accesJeton(); if(jeton) o.headers["X-Carnet-Jeton"] = jeton;
+    return fetch(url, o);
+  };
+  let r = await envoi();
+  if(r.status === 401 && r.headers.get("X-Acces") === "carnet"){
+    /* la connexion refusée est encore celle du poste : on redemande les initiales ; sinon un autre appel l'a déjà fait */
+    if(window.ACCES_OUVERT && accesJeton() === jeton){
+      window.ACCES_OUVERT = false; window.ACCES_PRET = null; window.ACCES_PRET_OK = null;
+      accesGarder(null); accesEcranConnexion("Connexion expirée, reconnectez-vous.");
+    }
+    r = await envoi();
+  }
+  // lot 10 : refus pour fermeture de l'étude (19 h, fin d'un accès d'urgence) : l'écran de fermeture, tout de suite
+  if(!window.VUE_RELAIS && r.status === 423 && typeof accesVerifier === "function"){ window.ACCES_OUVERT = false; accesVerifier(); }
+  return r;
+}
+function accesCarte(html){ const v = document.getElementById("acces-voile"); v.hidden = false; document.getElementById("acces-carte").innerHTML = "<h2>NOSCO</h2>" + html; }
+function accesOuvrir(niveau, personne, repli){
+  window.ACCES_NOSCO = { verifie: true, niveau, personne: personne || null };
+  accesMarquerOuvert();   /* les appels au serveur en attente partent */
+  document.getElementById("acces-voile").hidden = true;
+  const b = document.getElementById("acces-bandeau"); if(b) b.remove();
+  if(repli){ const z = document.createElement("div"); z.id = "acces-bandeau"; z.textContent = "Le service de connexion ne répond pas : accès ouvert sur vos derniers droits connus (valables sept jours)."; document.body.appendChild(z); }
+}
+/* 08/12/2026 (arbitrages de JFD du 08/12/2026) — trois ajouts au voile commun des outils :
+   1) DOUBLE AUTHENTIFICATION comme dans PLATEFORME et VITIS : après le mot de passe, le code à six chiffres du téléphone
+      (ou un code de secours), sauf sur un poste déjà reconnu (trente jours) ;
+   2) CONNEXION UNIQUE : sans connexion valable, l'outil passe une fois par PLATEFORME, qui le renvoie ici déjà connecté
+      (adresse « ?retour= ») ; si l'on revient sans connexion, l'écran de connexion de l'outil prend le relais ;
+   3) PLAGE D'ACCÈS 8 h - 19 h, jours ouvrés : hors plage, l'écran de fermeture ; l'accès d'urgence se demande dans PLATEFORME. */
+/* LOT 10 de CARNET (08/12/2026 soir ; arbitrages vocaux de JFD du 08/12) — commun aux outils :
+   1) AVANT LA FERMETURE, une fenêtre prévient 15, 10 puis 5 minutes avant la fin de l'accès (19 h, ou la fin d'un accès
+      d'urgence) ; à l'heure dite, l'outil montre de lui-même l'écran de fermeture (et non plus « Connexion expirée ») ;
+      rien pour qui n'a pas de fin (administrateur général, notaires associés et salariés) ;
+   2) L'ÉCRAN DE FERMETURE porte le bouton « Demander un accès d'urgence », qui ouvre directement la demande dans PLATEFORME ;
+   3) un appel au serveur de l'outil refusé pour cause de fermeture (423) fait aussitôt afficher cet écran. */
+var accesPlageFin = 0, accesPlageUrgence = false, accesPlageVus = new Set(), accesPlageMin = null;
+function accesPlage(p){
+  const fin = p && p.fin ? Number(p.fin) : 0;
+  if(fin !== accesPlageFin) accesPlageVus = new Set();
+  accesPlageFin = fin; accesPlageUrgence = !!(p && p.urgence);
+  if(accesPlageMin){ clearInterval(accesPlageMin); accesPlageMin = null; }
+  if(!fin) return;
+  const tour = () => {
+    const reste = accesPlageFin - Date.now();
+    if(reste <= 0){ clearInterval(accesPlageMin); accesPlageMin = null; accesPlageFin = 0; accesAvisCacher(); accesVerifier(); return; }
+    const mn = Math.ceil(reste / 60000), seuil = [15, 10, 5].filter((x) => mn <= x).pop();
+    if(seuil && !accesPlageVus.has(seuil)){ [15, 10, 5].forEach((x) => { if(x >= seuil) accesPlageVus.add(x); }); accesAvis(mn); }
+  };
+  accesPlageMin = setInterval(tour, 20000); tour();
+}
+function accesAvisCacher(){ const z = document.getElementById("acces-avis"); if(z) z.hidden = true; }
+function accesAvis(mn){
+  let z = document.getElementById("acces-avis");
+  if(!z){
+    z = document.createElement("div"); z.id = "acces-avis"; z.setAttribute("role", "alertdialog"); z.setAttribute("aria-live", "assertive");
+    z.style.cssText = "position:fixed;left:50%;top:calc(16px + env(safe-area-inset-top,0px));transform:translateX(-50%);z-index:2147483000;width:min(440px,calc(100% - 32px));background:#16283A;color:#E8EFF5;border:2px solid #FFC900;border-radius:10px;padding:14px 18px;box-shadow:0 18px 40px rgba(0,0,0,.45);font:15px/1.45 system-ui,'Segoe UI',sans-serif";
+    document.body.appendChild(z);
+  }
+  z.innerHTML = '<b style="color:#FFC900;font-size:16px">' + (accesPlageUrgence ? "Votre accès d'urgence se termine dans " : "L'étude ferme dans ") + mn + " minute" + (mn > 1 ? "s" : "") + ".</b>"
+    + '<p style="margin:6px 0 10px;color:#B8C7D4">Enregistrez votre travail : à l\'heure dite, l\'outil se fermera de lui-même.</p>'
+    + '<button type="button" style="font:inherit;font-weight:600;padding:6px 14px;border:0;border-radius:5px;background:#FFC900;color:#1B2A3A;cursor:pointer">J\'ai compris</button>';
+  z.hidden = false; z.querySelector("button").onclick = () => { z.hidden = true; };
+}
+function accesFerme(e){
+  const f = (e && e.donnees && e.donnees.ferme) || {};
+  accesCarte('<p class="acces-msg" style="font-size:18px;margin-bottom:6px"><b>' + accesEchap(f.titre || "L'étude est fermée.") + "</b></p>"
+    + '<p class="acces-msg">' + accesEchap(f.texte || "") + "</p>"
+    + '<p class="acces-msg">En cas d\'urgence, demandez l\'accès : la première demande de la semaine, un jour ouvré, ouvre une heure tout de suite ; les autres partent à Jean-François Dumetz, avec un courriel préparé.</p>'
+    + '<div class="acces-actions"><a href="' + ACCES.PLATEFORME + '?urgence=1&retour=' + encodeURIComponent(location.origin + location.pathname + location.search) + '">Demander un accès d\'urgence</a><a href="' + ACCES.PLATEFORME + '">Ouvrir PLATEFORME</a></div>');
+  accesPlage(null); accesAvisCacher();   // lot 10
+}
+function accesAdresseRetour(){ return ACCES.PLATEFORME + "?retour=" + encodeURIComponent(location.origin + location.pathname + location.search); }
+function accesParPlateforme(){
+  /* une seule tentative par onglet, pour ne jamais tourner en rond */
+  try{ if(sessionStorage.getItem(ACCES.CLE + ".sso")) return false; sessionStorage.setItem(ACCES.CLE + ".sso", "1"); }catch(e){ return false; }
+  location.replace(accesAdresseRetour());
+  return true;
+}
+function accesEcranConnexion(message, garde){
+  const code = !!(garde && garde.code);
+  accesCarte('<p class="acces-msg">' + (code ? "Saisissez le code à six chiffres affiché par votre téléphone (ou un code de secours)." : "Connectez-vous avec vos initiales et votre mot de passe, les mêmes que sur PLATEFORME.") + "</p>"
+    + (message ? '<p class="acces-err">' + accesEchap(message) + "</p>" : "")
+    + '<form id="acces-form"><label for="acces-id">Identifiant (initiales)</label><input id="acces-id" autocomplete="username" autocapitalize="none" spellcheck="false">'
+    + '<label for="acces-mdp">Mot de passe</label><input id="acces-mdp" type="password" autocomplete="current-password">'
+    + (code ? '<label for="acces-code">Code du téléphone</label><input id="acces-code" inputmode="numeric" autocomplete="one-time-code">' : "")
+    + '<div class="acces-actions"><button type="submit">Se connecter</button><a href="' + accesAdresseRetour() + '">Se connecter par PLATEFORME</a></div></form>');
+  const f = document.getElementById("acces-form"), ci = document.getElementById("acces-id"), cm = document.getElementById("acces-mdp"), cc = document.getElementById("acces-code");
+  if(garde){ ci.value = garde.id || ""; cm.value = garde.mdp || ""; }
+  f.addEventListener("submit", async (ev) => {
+    ev.preventDefault(); const bt = f.querySelector("button"); bt.disabled = true;
+    const id = ci.value.trim(), mdp = cm.value, corps = {identifiant: id, mdp, deux_facteurs: true, poste: accesPoste()};
+    if(cc && cc.value.trim()) corps.code = cc.value.trim();
+    try{
+      const d = await accesCarnet("p_connexion", corps);
+      if(d.code_demande){ accesEcranConnexion("", {code: true, id, mdp}); return; }
+      if(d.poste) accesPoste(d.poste);
+      accesDecider(d, d.jeton);
+    }catch(e){
+      if(e.code === 423 && e.donnees && e.donnees.ferme){ if(e.donnees.poste) accesPoste(e.donnees.poste); accesFerme(e); return; }
+      accesEcranConnexion(e.muet ? "Le service de connexion ne répond pas pour l'instant : réessayez dans un moment." : e.message, {code, id, mdp: code ? mdp : ""});
+    }
+  });
+  const c = code ? cc : ci; if(c) c.focus();
+}
+function accesDecider(d, jeton){
+  const nom = d.personne ? [d.personne.prenom, d.personne.nom].filter(Boolean).join(" ") : "";
+  if(d.provisoire){
+    accesGarder(null);
+    accesCarte('<p class="acces-msg">' + (nom ? accesEchap(nom) + ", votre " : "Votre ") + "mot de passe est encore provisoire. Choisissez d'abord votre mot de passe personnel dans PLATEFORME, puis revenez dans NOSCO.</p>"
+      + '<div class="acces-actions"><a href="' + ACCES.PLATEFORME + '">Ouvrir PLATEFORME</a></div>'); return;
+  }
+  const niveau = Math.max(0, ...ACCES.OUTILS.map((o) => Number((d.acces || {})[o]) || 0));   // NOSCO : ouvert à qui a NOSCO ou un outil maître
+  try{ sessionStorage.removeItem(ACCES.CLE + ".sso"); }catch(e){}
+  accesGarder({jeton, niveau, le: Date.now(), personne: d.personne || null, contact: d.contact || ""});
+  accesPlage(d.plage);   // lot 10 : avertissements avant la fin de l'accès
+  if(niveau >= 1){ accesOuvrir(niveau, d.personne, false); return; }
+  const sujet = "PLATEFORME — demande d'accès à NOSCO", corps = "Bonjour,\n\nJe souhaite accéder à l'outil NOSCO.\n\n" + nom;
+  accesCarte('<p class="acces-msg">' + (nom ? accesEchap(nom) + " : " : "") + "<b>en attente d'ouverture d'accès.</b><br>Votre compte n'a pas encore accès à NOSCO.</p>"
+    + '<div class="acces-actions">' + (d.contact ? '<a href="mailto:' + encodeURIComponent(d.contact) + "?subject=" + encodeURIComponent(sujet) + "&body=" + encodeURIComponent(corps) + '">Demander l\'accès par courriel</a>' : "")
+    + '<a href="' + ACCES.PLATEFORME + '">Ouvrir PLATEFORME</a><a href="#" id="acces-autre">Changer de compte</a></div>');
+  const a = document.getElementById("acces-autre"); if(a) a.addEventListener("click", (ev) => { ev.preventDefault(); accesGarder(null); accesEcranConnexion(); });
+}
+async function accesVerifier(){
+  /* en local (fichier ouvert hors ligne) le voile ne joue pas : aucune fonction du serveur n'y est joignable */
+  if(location.protocol === "file:" && !window.ACCES_ESSAI){ document.getElementById("acces-voile").hidden = true; accesMarquerOuvert(); return; }
+  let jeton = null; const m = /[#&]acces=([^&]+)/.exec(location.hash || "");
+  if(m){ try{ jeton = decodeURIComponent(m[1]); }catch(e){ jeton = null; }
+    try{ history.replaceState(null, "", location.pathname + location.search); }catch(e){} }
+  const garde = accesLire();
+  if(!jeton && garde && garde.jeton) jeton = garde.jeton;
+  if(!jeton){ if(!accesParPlateforme()) accesEcranConnexion(); return; }   // 08/12/2026 : connexion unique par PLATEFORME
+  try{ accesDecider(await accesCarnet("p_moi", {jeton}), jeton); }
+  catch(e){
+    if(e.muet){
+      if(garde && garde.jeton === jeton && garde.niveau >= 1 && Date.now() - (garde.le || 0) < ACCES.REPLI_MS){ accesOuvrir(garde.niveau, garde.personne, true); return; }
+      accesCarte('<p class="acces-err">Le service de connexion ne répond pas pour l\'instant.</p><p class="acces-msg">Votre accès ne peut pas être vérifié. Réessayez dans un moment.</p><div class="acces-actions"><button type="button" id="acces-re">Réessayer</button></div>');
+      document.getElementById("acces-re").addEventListener("click", () => { accesCarte('<p class="acces-msg">Vérification de votre accès…</p>'); accesVerifier(); });
+      return;
+    }
+    accesGarder(null);
+    if(e.code === 423 && e.donnees && e.donnees.ferme){ accesFerme(e); return; }   // 08/12/2026 : hors plage
+    if(e.code === 401 && accesParPlateforme()) return;
+    accesEcranConnexion(e.code === 401 ? (e.message || "Connexion expirée, reconnectez-vous.") : e.message);
+  }
+}
+accesVerifier();
+</script>
+
+<script>
+{
+const $ = (id) => document.getElementById(id);
+const echap = (t) => String(t == null ? "" : t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const STATUTS = [["a_demander", "À demander"], ["demandee", "Demandée"], ["recue", "Reçue"], ["verifiee", "Vérifiée"], ["sans_objet", "Sans objet"]];
+const params = new URLSearchParams(location.search);
+const ETAT = { soc: null, suiviCle: null, pieces: {}, minuterie: null, ppCle: null, ppListe: [] };
+const nomPP = (p) => [p.prenoms, p.nom].filter(Boolean).join(" ");
+const pct = (n) => Number(n).toLocaleString("fr-FR", { maximumFractionDigits: 2 }) + " %";
+
+async function api(chemin, options) {
+  const r = await accesAppel("/api/nosco" + chemin, options);
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.erreur || "HTTP " + r.status);
+  return d;
+}
+
+// ---------- onglets ----------
+function volet(v) {
+  document.querySelectorAll(".onglets button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === v)));
+  $("v-societe").hidden = v !== "societe"; $("v-personne").hidden = v !== "personne";
+}
+document.querySelectorAll(".onglets button").forEach((b) => b.addEventListener("click", () => volet(b.dataset.v)));
+
+// ---------- retour vers l'outil appelant (adresse d'un outil de l'étude seulement) ----------
+{ const r = params.get("retour"); if (r && /^https:\/\/[a-z0-9-]+\.vercel\.app\//.test(r)) { const a = $("retour"); a.href = r; a.hidden = false; a.textContent = "Retour à " + (params.get("outil") || "l'outil").toUpperCase(); } }
+
+// ---------- recherche ----------
+$("f-recherche").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const t = $("q").value.trim(), e = $("etat-recherche"); e.className = "etat"; $("resultats").innerHTML = "";
+  if (/^\d{3}\s?\d{3}\s?\d{3}$/.test(t)) { ouvrir(t.replace(/\s/g, "")); return; }
+  e.textContent = "Recherche dans l'annuaire des entreprises…";
+  try {
+    const d = await api("?q=" + encodeURIComponent(t));
+    e.textContent = d.resultats.length ? d.resultats.length + " société(s) : choisissez la bonne." : "Aucune société trouvée.";
+    $("resultats").innerHTML = d.resultats.map((x) => '<button type="button" data-s="' + echap(x.siren) + '"><span><b>' + echap(x.denomination) + '</b><br><small>' + echap(x.siege) + '</small></span><small>' + echap(x.siren) + (x.active ? "" : " — fermée") + '</small></button>').join("");
+  } catch (x) { e.className = "etat err"; e.textContent = x.message; }
+});
+$("resultats").addEventListener("click", (ev) => { const b = ev.target.closest("button[data-s]"); if (b) ouvrir(b.dataset.s); });
+
+// ---------- dossier d'une société ----------
+async function ouvrir(siren) {
+  const e = $("etat-recherche"); e.className = "etat"; e.textContent = "Lecture de la société, des sociétés dirigeantes et des bénéficiaires effectifs, criblage (jusqu'à une minute)…";
+  try {
+    const d = await api("?siren=" + siren);
+    ETAT.soc = d; e.textContent = ""; $("resultats").innerHTML = "";
+    try { history.replaceState(null, "", "?siren=" + siren + (params.get("outil") ? "&outil=" + encodeURIComponent(params.get("outil")) : "") + (params.get("retour") ? "&retour=" + encodeURIComponent(params.get("retour")) : "")); } catch (x) {}
+    afficher(d);
+    await suiviCharger(siren, d.liste, "liste", "etat-suivi");
+  } catch (x) { e.className = "etat err"; e.textContent = "Lecture impossible : " + x.message; }
+}
+function pastilleGel(c) {
+  if (!c) return '<span class="pastille p-gris">non criblé</span>';
+  if (c.statut === "aucune correspondance") return '<span class="pastille p-ok">aucune correspondance</span>';
+  if (c.statut === "à vérifier") return '<span class="pastille p-alerte">homonyme à vérifier</span>' + (c.correspondances || []).map((g) => '<span class="ref">' + echap(g.nature) + " — " + echap([g.prenoms, g.nom].filter(Boolean).join(" ")) + (g.id ? " (fiche " + echap(g.id) + ")" : "") + "</span>").join("");
+  return '<span class="pastille p-orange">' + echap(c.statut) + "</span>" + (c.motif ? '<span class="ref">' + echap(c.motif) + "</span>" : "");
+}
+function afficher(d) {
+  const s = d.societe;
+  $("dossier").hidden = false;
+  $("soc-titre").textContent = s.denomination;
+  $("soc-meta").textContent = "SIREN " + s.siren + " — " + (s.siege || "siège non renseigné") + (s.creation ? " — créée le " + new Date(s.creation).toLocaleDateString("fr-FR") : "") + (s.active ? "" : " — FERMÉE");
+  $("soc-avert").textContent = d.avertissement;
+  // criblage
+  const C = d.criblage || {};
+  $("criblage").innerHTML = Object.values(C).map((c) => "<tr><td>" + echap(c.nom) + "</td><td>" + pastilleGel(c) + "</td></tr>").join("") || '<tr><td colspan="2">Rien à cribler.</td></tr>';
+  const date = Object.values(C).map((c) => c.registre_du).find(Boolean);
+  $("gel-date").textContent = date ? "Registre national des gels, publication du " + new Date(date).toLocaleDateString("fr-FR") + "." : "";
+  // personnes
+  const lignes = [];
+  d.dirigeants.forEach((p) => lignes.push("<tr><td>" + echap(p.nature === "morale" ? p.denomination + " (SIREN " + p.siren + ")" : nomPP(p)) + "</td><td>" + echap(p.qualite) + "</td><td>—</td><td>—</td><td>" + echap(p.naissance || "") + "</td></tr>"));
+  d.beneficiaires.forEach((b) => lignes.push("<tr><td><b>" + echap(nomPP(b)) + "</b><span class=\"ref\">bénéficiaire effectif" + (b.modes && b.modes.length ? " — " + echap(b.modes.join(", ")) : "") + "</span></td><td>Bénéficiaire effectif</td><td>" + (b.capital_pct != null ? pct(b.capital_pct) : "non déclaré") + "</td><td>" + (b.votes_pct != null ? pct(b.votes_pct) : "non déclaré") + "</td><td>" + echap(b.naissance || "") + "</td></tr>"));
+  $("personnes").innerHTML = lignes.join("");
+  $("be-etat").className = "etat" + (d.beneficiaires_erreur ? " err" : "");
+  $("be-etat").textContent = d.beneficiaires_erreur ? "Bénéficiaires effectifs non lus : " + d.beneficiaires_erreur : d.beneficiaires.length ? "Bénéficiaires effectifs lus au registre national des entreprises (accès réservé : à ne pas transmettre au client ni à un tiers)." : "Aucun bénéficiaire effectif déclaré au registre.";
+  dessiner(d);
+  $("pied-impression").textContent = "Fiche NOSCO établie le " + new Date().toLocaleString("fr-FR") + ". Sources : " + d.sources.join(" ; ") + ".";
+}
+
+// ---------- organigramme dessiné : rangs de sociétés en haut, la société au centre, bénéficiaires effectifs à droite ----------
+function dessiner(d) {
+  const org = d.organigramme, N = org.noeuds, L = org.liens, B = d.beneficiaires;
+  const rangs = Math.max(0, ...N.map((n) => n.rang));
+  const W = 260, H = 64, GX = 40, GY = 70, M = 20;
+  const parRang = []; for (let r = 0; r <= rangs; r++) parRang.push(N.filter((n) => n.rang === r));
+  const largeurRangs = Math.max(1, ...parRang.map((x) => x.length));
+  const colBE = B.length ? 1 : 0;
+  const largeur = M * 2 + largeurRangs * W + (largeurRangs - 1) * GX + (colBE ? GX + W : 0);
+  const hauteur = M * 2 + (rangs + 1) * H + rangs * GY + Math.max(0, (B.length - (rangs + 1)) * (H + 12));
+  const pos = new Map();
+  parRang.forEach((liste, r) => {
+    const y = M + (rangs - r) * (H + GY), total = liste.length * W + (liste.length - 1) * GX, x0 = M + (largeurRangs * W + (largeurRangs - 1) * GX - total) / 2;
+    liste.forEach((n, i) => pos.set(n.siren, { x: x0 + i * (W + GX), y }));
+  });
+  const coupe = (t, n) => (t.length > n ? t.slice(0, n - 1) + "…" : t);
+  let svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + largeur + '" height="' + hauteur + '" viewBox="0 0 ' + largeur + " " + hauteur + '" font-family="Segoe UI,system-ui,sans-serif">';
+  L.forEach((l) => { const a = pos.get(l.de), b = pos.get(l.vers); if (!a || !b) return;
+    const x1 = a.x + W / 2, y1 = a.y + H, x2 = b.x + W / 2, y2 = b.y, ym = (y1 + y2) / 2;
+    svg += '<path d="M' + x1 + " " + y1 + " V" + ym + " H" + x2 + " V" + y2 + '" fill="none" stroke="#5C6B7A" stroke-width="1.4"/>';
+    svg += '<text x="' + ((x1 + x2) / 2) + '" y="' + (ym - 5) + '" text-anchor="middle" font-size="11.5" fill="#5C6B7A" paint-order="stroke" stroke="#FAFBFC" stroke-width="4">' + echap(coupe(l.qualite || "dirige", 30)) + "</text>"; });
+  N.forEach((n) => { const p = pos.get(n.siren); const cible = n.rang === 0;
+    svg += '<rect x="' + p.x + '" y="' + p.y + '" width="' + W + '" height="' + H + '" rx="10" fill="' + (cible ? "#0F2238" : "#fff") + '" stroke="' + (n.introuvable ? "#B25F00" : "#0F2238") + '" stroke-width="1.4"/>';
+    svg += '<text x="' + (p.x + 12) + '" y="' + (p.y + 26) + '" font-size="14" font-weight="700" fill="' + (cible ? "#fff" : "#0F2238") + '">' + echap(coupe(n.denomination || "?", 30)) + "</text>";
+    svg += '<text x="' + (p.x + 12) + '" y="' + (p.y + 46) + '" font-size="12" fill="' + (cible ? "#B8C7D4" : "#5C6B7A") + '">SIREN ' + echap(n.siren) + (n.active === false ? " — fermée" : "") + "</text>"; });
+  if (B.length) { const c = pos.get(d.societe.siren), xb = M + largeurRangs * W + (largeurRangs - 1) * GX + GX;
+    B.forEach((b, i) => { const y = M + i * (H + 12);
+      svg += '<path d="M' + xb + " " + (y + H / 2) + " H" + (xb - GX / 2) + " V" + (c.y + H / 2) + " H" + (c.x + W) + '" fill="none" stroke="#33838B" stroke-width="1.4"/>';
+      svg += '<rect x="' + xb + '" y="' + y + '" width="' + W + '" height="' + H + '" rx="10" fill="#EAF4F5" stroke="#33838B" stroke-width="1.4"/>';
+      svg += '<text x="' + (xb + 12) + '" y="' + (y + 26) + '" font-size="14" font-weight="700" fill="#0F2238">' + echap(coupe(nomPP(b), 30)) + "</text>";
+      const pc = [b.capital_pct != null ? pct(b.capital_pct) + " du capital" : null, b.votes_pct != null ? pct(b.votes_pct) + " des votes" : null].filter(Boolean).join(" · ") || "part non déclarée";
+      svg += '<text x="' + (xb + 12) + '" y="' + (y + 46) + '" font-size="12" fill="#1F5D63">' + echap(pc) + "</text>"; }); }
+  svg += "</svg>";
+  $("organigramme").innerHTML = svg;
+}
+
+// ---------- suivi des vérifications, gardé pour toute l'étude ----------
+async function suiviCharger(cle, liste, cible, etatId) {
+  ETAT.suiviCle = cle; ETAT.pieces = {};
+  try { const d = await api("?suivi=" + encodeURIComponent(cle)); ETAT.pieces = d.pieces || {}; $(etatId).textContent = d.base === false ? "Base non branchée : l'état des vérifications n'est pas gardé." : d.maj ? "Dernière mise à jour le " + new Date(d.maj).toLocaleString("fr-FR") + (d.par ? " par " + d.par : "") + "." : "Aucune vérification enregistrée pour l'instant."; }
+  catch (x) { $(etatId).textContent = "État des vérifications illisible : " + x.message; }
+  rendreListe(liste, cible, cible === "liste");
+}
+function rendreListe(liste, cible, avecQui) {
+  $(cible).innerHTML = liste.map((p) => { const e = ETAT.pieces[p.id] || { statut: "a_demander", le: "" };
+    return "<tr data-id=\"" + echap(p.id) + "\">" + (avecQui ? "<td>" + echap(p.qui) + "</td>" : "") + "<td>" + echap(p.libelle) + '<span class="ref">' + echap(p.ref) + "</span></td>"
+      + "<td><select aria-label=\"État\">" + STATUTS.map(([v, t]) => '<option value="' + v + '"' + (e.statut === v ? " selected" : "") + ">" + t + "</option>").join("") + "</select></td>"
+      + '<td><input type="date" aria-label="Date" value="' + echap(e.le || "") + '"></td></tr>'; }).join("");
+}
+function suiviNoter(ev) {
+  const tr = ev.target.closest("tr[data-id]"); if (!tr) return;
+  const id = tr.dataset.id, statut = tr.querySelector("select").value, d = tr.querySelector("input[type=date]");
+  if (ev.target.tagName === "SELECT" && statut !== "a_demander" && !d.value) d.value = new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+  ETAT.pieces[id] = { statut, le: d.value || null };
+  clearTimeout(ETAT.minuterie);
+  const etatId = tr.closest("#pp-liste") ? "pp-etat-suivi" : "etat-suivi", cle = tr.closest("#pp-liste") ? ETAT.ppCle : ETAT.suiviCle;
+  $(etatId).textContent = "Enregistrement…";
+  ETAT.minuterie = setTimeout(async () => {
+    try { await api("", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "suivi", cle, pieces: ETAT.pieces }) }); $(etatId).textContent = "Enregistré à " + new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }) + "."; }
+    catch (x) { $(etatId).textContent = "Enregistrement refusé : " + x.message; }
+  }, 600);
+}
+["liste", "pp-liste"].forEach((id) => { $(id).addEventListener("change", suiviNoter); });
+
+// ---------- volet personne physique ----------
+const REF_PP = {
+  ident: "C. mon. fin., art. L. 561-5 et R. 561-5 — à contrôler sur Légifrance",
+  ppe: "C. mon. fin., art. L. 561-10 et R. 561-18 — à contrôler sur Légifrance",
+  relation: "C. mon. fin., art. L. 561-5-1 — à contrôler sur Légifrance",
+  gel: "C. mon. fin., art. L. 562-1 et s. ; registre national des gels, DG Trésor",
+};
+$("b-pp").addEventListener("click", async () => {
+  const f = $("f-pp"); if (!f.reportValidity()) return;
+  const ref = $("pp-ref").value.trim().replace(/[^\w.-]+/g, "-"), nom = $("pp-nom").value.trim(), prenoms = $("pp-prenoms").value.trim();
+  const ppe = $("pp-ppe").value, pays = $("pp-pays").value.trim(), validite = $("pp-validite").value;
+  const renforcee = ppe === "oui" || ppe === "proche" || (pays && !/^france$/i.test(pays));
+  $("pp-vigilance").textContent = "Vigilance proposée : " + (renforcee ? "RENFORCÉE (" + [ppe === "oui" || ppe === "proche" ? "personne politiquement exposée" : null, pays && !/^france$/i.test(pays) ? "résidence hors de France" : null].filter(Boolean).join(", ") + ")" : "standard") + " — à apprécier par le notaire.";
+  const liste = [
+    { id: "pp|identite", libelle: "Pièce d'identité officielle en cours de validité, avec photographie" + (validite && validite < new Date().toISOString().slice(0, 10) ? " — LA PIÈCE INDIQUÉE EST EXPIRÉE" : ""), ref: REF_PP.ident },
+    { id: "pp|domicile", libelle: "Justificatif de domicile", ref: REF_PP.ident },
+    { id: "pp|ppe", libelle: "Déclaration sur la qualité de personne politiquement exposée", ref: REF_PP.ppe },
+    { id: "pp|relation", libelle: "Objet de l'opération et origine des fonds, avec justificatifs", ref: REF_PP.relation },
+    { id: "pp|gel", libelle: "Criblage sur le registre national des gels", ref: REF_PP.gel },
+  ];
+  if (renforcee) liste.push({ id: "pp|renforcee", libelle: "Mesures de vigilance renforcée : origine du patrimoine et des fonds, accord du notaire associé", ref: REF_PP.ppe });
+  ETAT.ppCle = "pp-" + ref + "-" + nom.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 30);
+  $("pp-gel").className = "etat"; $("pp-gel").textContent = "Criblage sur le registre national des gels…";
+  try { const c = await api("?gel=1&nom=" + encodeURIComponent(nom) + "&prenoms=" + encodeURIComponent(prenoms)); $("pp-gel").innerHTML = "Registre national des gels : " + pastilleGel(c); }
+  catch (x) { $("pp-gel").className = "etat err"; $("pp-gel").textContent = "Criblage impossible : " + x.message; }
+  $("pp-bloc-liste").hidden = false;
+  await suiviCharger(ETAT.ppCle, liste, "pp-liste", "pp-etat-suivi");
+  $("pied-impression").textContent = "Fiche NOSCO (personne physique) établie le " + new Date().toLocaleString("fr-FR") + ", dossier " + ref + ".";
+});
+$("b-imprimer").addEventListener("click", () => { try { window.print(); } catch (x) {} });
+
+// ---------- ouverture directe depuis un autre outil : ?siren=… ou ?volet=personne ----------
+function demarrer() {
+  if (params.get("volet") === "personne") volet("personne");
+  const s = (params.get("siren") || "").replace(/\D/g, "");
+  if (s.length === 9) { $("q").value = s; ouvrir(s); }
+}
+window.NOSCO_ESSAI = { afficher, dessiner, rendreListe, ETAT };
+const attendre = setInterval(() => { if (window.ACCES_OUVERT) { clearInterval(attendre); demarrer(); } }, 150);
+}
+</script>
+<!-- 11/12/2026 (JFD : « travaille sur l'accueil pour chaque outil ») — animation d'ouverture commune, reprise d'ASSISTANT :
+     le nom de l'outil, un trait cyan, « FIDAL Notaires », sur fond nuit ; jouée une fois par session, après le voile d'accès
+     s'il y en a un ; rien si l'utilisateur a demandé moins d'animations. Bloc autonome : styles et script préfixés. -->
+<style>
+#fidal-intro{position:fixed;inset:0;z-index:2147483000;background:#0F2238;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.9rem;pointer-events:none}
+#fidal-intro[hidden]{display:none!important}
+#fidal-intro .fi-nom{font:normal clamp(2.6rem,8vw,5.2rem)/1 Georgia,"Times New Roman",serif;letter-spacing:.06em;color:#E8EFF5;text-align:center;padding:0 16px}
+#fidal-intro .fi-trait{width:0;height:1px;background:#6DD5DC;box-shadow:0 0 10px #6DD5DC}
+#fidal-intro .fi-sous{font:12px Consolas,"Cascadia Mono","Lucida Console",monospace;letter-spacing:.32em;text-transform:uppercase;color:#92A6B8;opacity:0}
+#fidal-intro.fi-joue .fi-nom{animation:fiNom 1.1s cubic-bezier(.2,.7,.2,1) both}
+#fidal-intro.fi-joue .fi-trait{animation:fiTrait .9s .45s ease-out both}
+#fidal-intro.fi-joue .fi-sous{animation:fiSous .6s .9s ease-out both}
+#fidal-intro.fi-part{animation:fiPart .7s cubic-bezier(.6,0,.3,1) both}
+@keyframes fiNom{from{opacity:0;letter-spacing:.6em;filter:blur(6px)}to{opacity:1;letter-spacing:.06em;filter:none}}
+@keyframes fiTrait{from{width:0}to{width:min(22rem,60vw)}}
+@keyframes fiSous{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+@keyframes fiPart{to{opacity:0;transform:translateY(-38vh) scale(.55)}}
+</style>
+<div id="fidal-intro" hidden aria-hidden="true"><div class="fi-nom">NOSCO</div><div class="fi-trait"></div><div class="fi-sous">FIDAL Notaires</div></div>
+<script>
+(function(){
+  var CLE = 'fidal.intro.nosco';
+  try { if (sessionStorage.getItem(CLE) === '1') return; } catch (e) {}
+  if (window.VUE_RELAIS || (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
+  var fait = false;
+  function voileVisible(){
+    var ids = ['acces-voile', 'voile'];
+    for (var k = 0; k < ids.length; k++) {
+      var v = document.getElementById(ids[k]);
+      if (v && !v.hidden && getComputedStyle(v).display !== 'none' && getComputedStyle(v).visibility !== 'hidden') return true;
+    }
+    return false;
+  }
+  function pret(){
+    if (window.VUE_RELAIS) return false;
+    if (typeof window.ACCES_OUVERT !== 'undefined') return window.ACCES_OUVERT === true;
+    return !voileVisible();
+  }
+  function jouer(){
+    if (fait) return; fait = true;
+    try { sessionStorage.setItem(CLE, '1'); } catch (e) {}
+    var i = document.getElementById('fidal-intro'); if (!i) return;
+    i.hidden = false; i.classList.add('fi-joue');
+    setTimeout(function(){ i.classList.add('fi-part'); }, 1700);
+    setTimeout(function(){ i.hidden = true; i.classList.remove('fi-joue', 'fi-part'); }, 2450);
+  }
+  // première vérification après le chargement (le voile d'accès se pose au démarrage des outils qui en ont un)
+  function suivre(){
+    var t = setInterval(function(){ if (pret()) { clearInterval(t); jouer(); } }, 150);
+    setTimeout(function(){ clearInterval(t); }, 120000);
+  }
+  if (document.readyState === 'complete') setTimeout(suivre, 300); else window.addEventListener('load', function(){ setTimeout(suivre, 300); });
+})();
+</script>
+
+</body>
+</html>
