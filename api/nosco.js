@@ -1,0 +1,296 @@
+// NOSCO — api/nosco.js — connaissance du client (v0.1, 11/12/2026)
+//
+// Arbitrages de JFD du 11/12/2026 (vocal) : un MODULE COMMUN, autonome, appelé par les outils maîtres (MARTEAU, VITIS,
+// FUSION, COPRO) et par les outils de société (dépôt de capital, augmentation de capital par compensation de créances…),
+// comme URBA ou PAINT ; DOUBLE : un volet SOCIÉTÉS (organigramme, dirigeants, bénéficiaires effectifs) et un volet
+// PERSONNES PHYSIQUES. Nom : NOSCO (« je connais »). Le criblage Dow Jones n'est PAS dans cette version (en attente du
+// contact) ; le criblage sur le REGISTRE NATIONAL DES GELS (DG Trésor, public, gratuit) y est.
+//
+// Une seule fonction (plafond de douze fonctions du plan gratuit de Vercel) :
+//   GET  ?q=TEXTE                      → recherche dans l'annuaire des entreprises (gouv.fr, sans clé)
+//   GET  ?siren=123456789              → fiche de la société, organigramme (remontée par les dirigeants personnes morales,
+//                                        trois rangs), bénéficiaires effectifs (relais de VITIS vers l'INPI), criblage des noms
+//                                        sur le registre des gels, liste des vérifications proposée
+//   GET  ?gel=1&nom=&prenoms=&nature=  → criblage d'une personne (physique par défaut, « morale » sinon) sur le registre des gels
+//   GET  ?suivi=CLE                    → état des vérifications d'un dossier (pièces reçues, dates) ; CLE = SIREN ou référence
+//   POST {action:"suivi", cle, pieces} → enregistre cet état (aucune pièce, aucun numéro de document : des cases et des dates)
+//
+// Accès : la personne connectée par CARNET (en-tête X-Carnet-Jeton) qui a NOSCO ou un outil maître ; OU un autre outil de
+// l'étude, de serveur à serveur, avec le jeton machine (X-Fidal-Jeton = variable RBE_JETON, même valeur que sur vitis,
+// marteau, fusion, redpar) — pour la seule lecture ?siren= (les outils maîtres en tirent l'onglet « Parties à l'acte »).
+//
+// Variables : RBE_JETON (bénéficiaires effectifs par VITIS, et accès des autres outils), DATABASE_URL (suivi des
+// vérifications, base Neon commune, table nosco_suivi créée d'office), VITIS_URL et CARNET_URL facultatives.
+//
+// Données personnelles : les bénéficiaires effectifs sont d'accès réservé (art. L. 561-46 du code monétaire et financier,
+// rappelé par VITIS) ; NOSCO ne les garde pas : il les lit à chaque consultation et ne conserve que l'état des vérifications.
+
+import { neon } from '@neondatabase/serverless';
+import { timingSafeEqual } from 'node:crypto';
+import { verifierPersonne } from './_acces.js';
+
+const API = 'https://recherche-entreprises.api.gouv.fr/search';
+const GELS = 'https://gels-avoirs.dgtresor.gouv.fr/ApiPublic/api/v1/publication/derniere-publication-fichier-json';
+const VITIS = String(process.env.VITIS_URL || 'https://vitis-pi.vercel.app').replace(/\/+$/, '');
+const OUTILS = ['nosco', 'marteau', 'vitis', 'fusion', 'copro'];   // droits CARNET qui ouvrent NOSCO
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+const sansAccent = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[^A-Z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+// ---------- annuaire des entreprises (repris de VITIS, api/groupe.js) ----------
+let dernier = 0;
+async function annuaire(params, essai = 0) {
+  const attente = 160 - (Date.now() - dernier); if (attente > 0) await pause(attente);
+  dernier = Date.now();
+  const url = new URL(API);
+  Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
+  const r = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(12000) });
+  if (r.status === 429 && essai < 3) { await pause(1200); return annuaire(params, essai + 1); }
+  if (!r.ok) throw new Error('annuaire des entreprises — HTTP ' + r.status);
+  return r.json();
+}
+const nomSoc = (x) => x.nom_raison_sociale || x.nom_complet || '';
+const siege = (x) => (x.siege ? (x.siege.adresse || [x.siege.code_postal, x.siege.libelle_commune].filter(Boolean).join(' ')) : '') || '';
+// un commissaire aux comptes n'est pas un indice de contrôle (constat de VITIS sur Lascombes, 01/12/2026)
+const CONTROLE_EXCLU = /commissaire aux comptes|commissaire aux apports|commissaire a la fusion|commissaire à la fusion/i;
+async function parSiren(siren) {
+  const d = await annuaire({ q: siren, per_page: '5' });
+  return (d.results ?? []).find((x) => x.siren === siren) || null;
+}
+function fiche(x) {
+  return { siren: x.siren, denomination: nomSoc(x), siege: siege(x), active: x.etat_administratif === 'A',
+    nature_juridique: x.nature_juridique || null, ape: x.activite_principale || null, creation: x.date_creation || null };
+}
+function dirigeantsDe(x) {
+  return (x.dirigeants ?? []).map((p) => {
+    const morale = Boolean(p.siren) && (p.type_dirigeant === 'personne morale' || !p.nom);
+    return morale
+      ? { nature: 'morale', siren: p.siren, denomination: p.denomination || p.nom_complet || '', qualite: p.qualite || '', controle: !CONTROLE_EXCLU.test(p.qualite || '') }
+      : { nature: 'physique', nom: p.nom || '', prenoms: p.prenoms || '', qualite: p.qualite || '', naissance: p.annee_de_naissance || (p.date_de_naissance ? String(p.date_de_naissance).slice(0, 4) : null), nationalite: p.nationalite || null };
+  });
+}
+
+// ---------- organigramme : remontée par les dirigeants personnes morales (indice de contrôle, pas preuve de détention) ----------
+async function organigramme(racine, rangs = 3) {
+  const noeuds = new Map(), liens = [];
+  noeuds.set(racine.siren, { ...fiche(racine), rang: 0, dirigeants: dirigeantsDe(racine) });
+  let front = [racine];
+  for (let r = 1; r <= rangs && front.length; r++) {
+    const suivant = [];
+    for (const x of front) {
+      for (const d of dirigeantsDe(x).filter((d) => d.nature === 'morale' && d.controle)) {
+        liens.push({ de: d.siren, vers: x.siren, nature: 'dirige', qualite: d.qualite });
+        if (noeuds.has(d.siren) || noeuds.size >= 25) continue;
+        let m = null; try { m = await parSiren(d.siren); } catch (e) { /* société introuvable : nœud réduit */ }
+        noeuds.set(d.siren, m ? { ...fiche(m), rang: r, dirigeants: dirigeantsDe(m) } : { siren: d.siren, denomination: d.denomination, rang: r, dirigeants: [], introuvable: true });
+        if (m) suivant.push(m);
+      }
+    }
+    front = suivant;
+  }
+  return { noeuds: [...noeuds.values()], liens };
+}
+
+// ---------- bénéficiaires effectifs : relais unique de VITIS vers l'INPI (envoi 150 de VITIS) ----------
+async function beneficiaires(siren) {
+  const jeton = String(process.env.RBE_JETON || '');
+  if (jeton.length < 32) return { erreur: 'RBE_JETON absente sur le projet nosco : bénéficiaires effectifs non lus' };
+  try {
+    const r = await fetch(VITIS + '/api/rne?be=' + siren, { headers: { 'X-Fidal-Jeton': jeton, 'X-Fidal-Outil': 'nosco' }, signal: AbortSignal.timeout(20000) });
+    const d = await r.json().catch(() => null);
+    if (!r.ok) return { erreur: (d && d.erreur) || 'VITIS — HTTP ' + r.status };
+    return d;
+  } catch (e) { return { erreur: 'VITIS ne répond pas (' + String(e.message || e).slice(0, 80) + ')' }; }
+}
+
+// ---------- registre national des gels (DG Trésor) : fichier public, lu au plus toutes les six heures ----------
+let gels = null, gelsLe = 0, gelsDate = null;
+function lireGels(brut) {
+  // structure tolérante : on cherche les fiches (objets portant « Nom » et « Nature ») où qu'elles soient
+  const out = [];
+  (function parcourir(x, p) {
+    if (!x || typeof x !== 'object' || p > 8) return;
+    if (Array.isArray(x)) { x.forEach((y) => parcourir(y, p + 1)); return; }
+    if (typeof x.Nom === 'string' && (x.Nature || x.RegistreDetail)) {
+      const prenoms = [], alias = [];
+      (Array.isArray(x.RegistreDetail) ? x.RegistreDetail : []).forEach((det) => {
+        const t = String(det && det.TypeChamp || '').toUpperCase();
+        (Array.isArray(det && det.Valeur) ? det.Valeur : []).forEach((v) => {
+          if (t === 'PRENOM' && v && v.Prenom) prenoms.push(v.Prenom);
+          if (t === 'ALIAS' && v && v.Alias) alias.push(v.Alias);
+        });
+      });
+      out.push({ id: x.IdRegistre || null, nature: String(x.Nature || ''), nom: x.Nom, prenoms, alias });
+      return;
+    }
+    Object.values(x).forEach((y) => parcourir(y, p + 1));
+  })(brut, 0);
+  return out;
+}
+async function registreGels() {
+  if (gels && Date.now() - gelsLe < 6 * 3600e3) return gels;
+  const r = await fetch(GELS, { headers: { Accept: 'application/json', 'User-Agent': 'NOSCO FIDAL Notaires (verification LCB-FT)' }, signal: AbortSignal.timeout(25000) });
+  if (!r.ok) throw new Error('registre des gels — HTTP ' + r.status);
+  const brut = await r.json();
+  gels = lireGels(brut).map((g) => ({ ...g, cleNom: sansAccent(g.nom), clePrenoms: g.prenoms.map(sansAccent), cleAlias: g.alias.map(sansAccent) }));
+  gelsLe = Date.now(); gelsDate = (brut && (brut.Publications && brut.Publications.DatePublication)) || null;
+  return gels;
+}
+// Correspondance : même nom (ou alias) ET, pour une personne physique, au moins un prénom commun. Le résultat n'est qu'un
+// SIGNAL : un homonyme se lève par la date de naissance et la nationalité, à vérifier à la main sur la fiche du registre.
+async function cribler(personne) {
+  try {
+    const liste = await registreGels();
+    const nom = sansAccent(personne.nom || personne.denomination), pren = sansAccent(personne.prenoms || '').split(' ').filter(Boolean);
+    if (!nom) return { statut: 'non criblé', motif: 'nom absent' };
+    const morale = personne.nature === 'morale';
+    const touches = liste.filter((g) => {
+      const memeNom = g.cleNom === nom || g.cleAlias.includes(nom) || g.cleAlias.includes((pren.join(' ') + ' ' + nom).trim());
+      if (!memeNom) return false;
+      if (morale) return !/physique/i.test(g.nature);
+      if (/morale/i.test(g.nature)) return false;
+      return !pren.length || g.clePrenoms.some((p) => pren.some((q) => p.split(' ').includes(q)));
+    }).slice(0, 5).map((g) => ({ id: g.id, nature: g.nature, nom: g.nom, prenoms: g.prenoms.join(' ') }));
+    return touches.length ? { statut: 'à vérifier', correspondances: touches, registre_du: gelsDate } : { statut: 'aucune correspondance', registre_du: gelsDate };
+  } catch (e) {
+    return { statut: 'registre injoignable', motif: String(e.message || e).slice(0, 120) };
+  }
+}
+
+// ---------- liste des vérifications PROPOSÉE (contenu exact et sources à trancher par JFD ; références à contrôler) ----------
+// Chaque pièce : id stable, pour qui, libellé, référence. La liste dépend de ce qui a été trouvé (dirigeants, bénéficiaires).
+const REF = {
+  ident: 'C. mon. fin., art. L. 561-5 et R. 561-5 (identification et vérification de l\'identité) — à contrôler sur Légifrance',
+  be: 'C. mon. fin., art. L. 561-2-2 et R. 561-1 et s. (bénéficiaire effectif) ; art. R. 561-7 — à contrôler sur Légifrance',
+  ppe: 'C. mon. fin., art. L. 561-10 et R. 561-18 (personne politiquement exposée) — à contrôler sur Légifrance',
+  relation: 'C. mon. fin., art. L. 561-5-1 (objet et nature de la relation d\'affaires) — à contrôler sur Légifrance',
+  gel: 'C. mon. fin., art. L. 562-1 et s. (gel des avoirs) ; registre national des gels, DG Trésor',
+  conserv: 'C. mon. fin., art. L. 561-12 (conservation cinq ans) — à contrôler sur Légifrance',
+};
+function listeSociete(soc, dirigeants, bes) {
+  const L = [];
+  const p = (id, qui, libelle, ref, nature) => L.push({ id, qui, libelle, ref, nature: nature || 'piece' });
+  p('soc|kbis', soc.denomination, 'Extrait d\'immatriculation de moins de trois mois', REF.ident);
+  p('soc|statuts', soc.denomination, 'Statuts à jour, certifiés conformes par le représentant légal', REF.ident);
+  p('soc|rbe', soc.denomination, 'Extrait du registre des bénéficiaires effectifs (ou déclaration à jour)', REF.be);
+  p('soc|pouvoirs', soc.denomination, 'Pouvoirs du signataire (délibération, délégation, mandat)', REF.ident);
+  p('soc|relation', soc.denomination, 'Objet et nature de l\'opération, origine des fonds engagés', REF.relation, 'question');
+  dirigeants.filter((d) => d.nature === 'physique').forEach((d) => {
+    const qui = [d.prenoms, d.nom].filter(Boolean).join(' ') + (d.qualite ? ' (' + d.qualite + ')' : '');
+    const k = 'pp|' + sansAccent(d.nom) + '|' + sansAccent(d.prenoms).split(' ')[0];
+    p(k + '|identite', qui, 'Pièce d\'identité officielle en cours de validité, avec photographie', REF.ident);
+    p(k + '|ppe', qui, 'Déclaration sur la qualité de personne politiquement exposée (lui-même ou un proche)', REF.ppe, 'question');
+  });
+  bes.forEach((b) => {
+    const qui = [b.prenoms, b.nom].filter(Boolean).join(' ') + ' (bénéficiaire effectif' + (b.capital_pct != null ? ', ' + String(b.capital_pct).replace('.', ',') + ' % du capital' : '') + ')';
+    const k = 'pp|' + sansAccent(b.nom) + '|' + sansAccent(b.prenoms).split(' ')[0];
+    if (!L.some((x) => x.id === k + '|identite')) p(k + '|identite', qui, 'Pièce d\'identité officielle en cours de validité, avec photographie', REF.ident);
+    if (!L.some((x) => x.id === k + '|ppe')) p(k + '|ppe', qui, 'Déclaration sur la qualité de personne politiquement exposée (lui-même ou un proche)', REF.ppe, 'question');
+    p(k + '|detention', qui, 'Justificatif de la détention (registre des mouvements de titres, organigramme certifié)', REF.be);
+  });
+  p('soc|gel', soc.denomination, 'Criblage de la société, des dirigeants et des bénéficiaires effectifs sur le registre national des gels', REF.gel, 'controle');
+  p('soc|conservation', soc.denomination, 'Classement des pièces au dossier (conservation cinq ans après la fin de la relation)', REF.conserv, 'controle');
+  return L;
+}
+
+// ---------- suivi des vérifications (base Neon commune) ----------
+let _sql = null, _table = false;
+function base() { if (!process.env.DATABASE_URL) return null; _sql ??= neon(process.env.DATABASE_URL); return _sql; }
+async function table(sql) {
+  if (_table) return;
+  await sql`CREATE TABLE IF NOT EXISTS nosco_suivi (cle text PRIMARY KEY, maj timestamptz NOT NULL DEFAULT now(), par text, etat jsonb NOT NULL DEFAULT '{}'::jsonb)`;
+  _table = true;
+}
+const STATUTS = ['a_demander', 'demandee', 'recue', 'verifiee', 'sans_objet'];
+function piecesPropres(x) {
+  const out = {};
+  Object.entries(x && typeof x === 'object' ? x : {}).slice(0, 300).forEach(([k, v]) => {
+    if (!/^[\w|. -]{3,120}$/.test(k) || !v || !STATUTS.includes(v.statut)) return;
+    out[k] = { statut: v.statut, le: /^\d{4}-\d{2}-\d{2}$/.test(String(v.le || '')) ? v.le : null, par: String(v.par || '').slice(0, 60), note: String(v.note || '').slice(0, 200) };
+  });
+  return out;
+}
+
+function jetonMachine(req) {
+  const attendu = String(process.env.RBE_JETON || ''), recu = String((req.headers && req.headers['x-fidal-jeton']) || '');
+  if (attendu.length < 32 || recu.length !== attendu.length) return false;
+  return timingSafeEqual(Buffer.from(recu), Buffer.from(attendu));
+}
+
+export default async function handler(req, res) {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'private, no-store');
+  const q = req.query || {};
+  try {
+    const machine = req.method === 'GET' && q.siren != null && jetonMachine(req);
+    let qui = null;
+    if (!machine) {
+      qui = await verifierPersonne(req, OUTILS);
+      if (!qui.ok) { if (qui.expire) res.setHeader('X-Acces', 'carnet'); return res.status(qui.code).json({ erreur: qui.message }); }
+    }
+    const nomQui = qui && qui.personne ? [qui.personne.prenom, qui.personne.nom].filter(Boolean).join(' ') : String(req.headers['x-fidal-outil'] || 'outil').slice(0, 20);
+
+    if (req.method === 'POST') {
+      let c = req.body; if (typeof c === 'string') { try { c = JSON.parse(c); } catch { c = null; } }
+      if (!c || c.action !== 'suivi') return res.status(400).json({ erreur: 'action inconnue' });
+      const cle = String(c.cle || '').trim().slice(0, 80);
+      if (!/^[\w.-]{3,80}$/.test(cle)) return res.status(400).json({ erreur: 'clé de dossier illisible (SIREN ou référence)' });
+      const sql = base(); if (!sql) return res.status(503).json({ erreur: 'base non branchée : DATABASE_URL absente du projet nosco' });
+      await table(sql);
+      const etat = { pieces: piecesPropres(c.pieces) };
+      await sql`INSERT INTO nosco_suivi (cle, maj, par, etat) VALUES (${cle}, now(), ${nomQui}, ${JSON.stringify(etat)}::jsonb)
+        ON CONFLICT (cle) DO UPDATE SET maj = now(), par = EXCLUDED.par, etat = EXCLUDED.etat`;
+      return res.status(200).json({ ok: true, cle, n: Object.keys(etat.pieces).length });
+    }
+    if (req.method !== 'GET') return res.status(405).json({ erreur: 'méthode non admise' });
+
+    if (q.suivi != null) {
+      const cle = String(q.suivi).trim().slice(0, 80);
+      const sql = base(); if (!sql) return res.status(200).json({ cle, pieces: {}, base: false });
+      await table(sql);
+      const l = await sql`SELECT maj, par, etat FROM nosco_suivi WHERE cle = ${cle}`;
+      return res.status(200).json({ cle, base: true, pieces: l[0] ? (l[0].etat.pieces || {}) : {}, maj: l[0] ? l[0].maj : null, par: l[0] ? l[0].par : null });
+    }
+    if (q.gel != null) {
+      const r = await cribler({ nature: q.nature === 'morale' ? 'morale' : 'physique', nom: String(q.nom || '').slice(0, 120), prenoms: String(q.prenoms || '').slice(0, 120) });
+      return res.status(200).json(r);
+    }
+    if (q.q != null) {
+      const t = String(q.q).trim().slice(0, 120);
+      if (t.length < 2) return res.status(400).json({ erreur: 'texte de recherche trop court' });
+      const d = await annuaire({ q: t, per_page: '10' });
+      return res.status(200).json({ resultats: (d.results ?? []).map(fiche) });
+    }
+    if (q.siren != null) {
+      const s = String(q.siren).replace(/\D/g, '');
+      if (s.length !== 9) return res.status(400).json({ erreur: 'siren requis (9 chiffres)' });
+      const x = await parSiren(s);
+      if (!x) return res.status(404).json({ erreur: 'société introuvable dans l\'annuaire des entreprises' });
+      const [org, be] = await Promise.all([organigramme(x), beneficiaires(s)]);
+      const bes = Array.isArray(be && be.beneficiaires) ? be.beneficiaires.filter((b) => b.actif !== false) : [];
+      const dirigeants = dirigeantsDe(x);
+      // criblage : la société, les sociétés de la chaîne, les dirigeants personnes physiques, les bénéficiaires effectifs
+      const aCribler = [
+        ...org.noeuds.map((n) => ({ nature: 'morale', denomination: n.denomination, cle: 'pm|' + n.siren })),
+        ...dirigeants.filter((d) => d.nature === 'physique').map((d) => ({ nature: 'physique', nom: d.nom, prenoms: d.prenoms, cle: 'pp|' + sansAccent(d.nom) + '|' + sansAccent(d.prenoms).split(' ')[0] })),
+        ...bes.map((b) => ({ nature: 'physique', nom: b.nom, prenoms: b.prenoms, cle: 'pp|' + sansAccent(b.nom) + '|' + sansAccent(b.prenoms).split(' ')[0] })),
+      ];
+      const vus = new Set(), criblage = {};
+      for (const p of aCribler) { if (vus.has(p.cle)) continue; vus.add(p.cle); criblage[p.cle] = { nom: p.denomination || [p.prenoms, p.nom].filter(Boolean).join(' '), ...(await cribler(p)) }; }
+      console.log('[nosco] consultation', s, 'par', machine ? 'outil ' + String(req.headers['x-fidal-outil'] || '?').slice(0, 20) : 'CARNET');
+      return res.status(200).json({
+        societe: fiche(x), dirigeants, organigramme: org,
+        beneficiaires: bes, beneficiaires_erreur: be && be.erreur ? be.erreur : null,
+        criblage, liste: listeSociete(fiche(x), dirigeants, bes),
+        interroge_le: new Date().toISOString(),
+        sources: ['Annuaire des entreprises (recherche-entreprises.api.gouv.fr)', 'Registre national des entreprises — INPI, bénéficiaires effectifs (accès réservé, par VITIS)', 'Registre national des gels — DG Trésor'],
+        avertissement: 'Organigramme reconstitué à partir des dirigeants personnes morales : indice de contrôle, pas preuve de détention du capital. Liste des vérifications : proposition à valider ; références à contrôler sur Légifrance.',
+      });
+    }
+    return res.status(400).json({ erreur: 'paramètre attendu : q, siren, gel ou suivi' });
+  } catch (e) {
+    console.log('[nosco] erreur', String(e && e.message || e).slice(0, 200));
+    return res.status(502).json({ erreur: 'NOSCO : ' + String(e && e.message || e).slice(0, 160) });
+  }
+}
+
+export const _essai = { lireGels, dirigeantsDe, listeSociete, piecesPropres, sansAccent };
