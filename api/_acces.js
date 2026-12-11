@@ -64,7 +64,7 @@ export async function verifierPersonne(req, outil, niveauMin = 1) {
   const niveau = Math.max(0, ...(Array.isArray(outil) ? outil : [outil]).map((o) => Number(v.acces[o]) || 0));
   if (niveau < 1) return refus(403, "Votre compte n'a pas accès à cet outil : demandez l'ouverture à l'administrateur.");
   if (niveau < niveauMin) return refus(403, "Cette fonction demande la version payante : elle n'est pas ouverte pour votre compte.");
-  return { ok: true, niveau, personne: v.personne, admin: !!v.admin };
+  return { ok: true, niveau, personne: v.personne, admin: !!v.admin, acces: v.acces || {} };   // 11/12 : NOSCO relaie la connexion vers VITIS
 }
 
 // pour les essais hors ligne
