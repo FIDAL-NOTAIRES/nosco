@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>NOSCO — Connaissance du client</title>
+<!-- v0.6 (11/12/2026, 23 h 20) : schéma en PDF A4 portrait (synthèse + une page par branche au-delà de 9 entités), sources en pied de page -->
 <!-- v0.5 (11/12/2026, 23 h 10) : détention calculée jusqu'à la société du dossier (« soit x % du dossier », BE à remonter au-delà de 25 %), alerte au-delà de 100 % -->
 <!-- v0.4 (11/12/2026, 23 h) : ajout à la main, par SIREN, d'un associé société sans mandat (part et pièce obligatoires) -->
 <!-- v0.3 (11/12/2026, 22 h 50) : part du capital entre sociétés saisie à la main d'après les statuts, pièce citée, gardée pour toute l'étude -->
@@ -188,6 +189,7 @@ th{font-size:12px;letter-spacing:.05em;text-transform:uppercase;color:var(--gris
             <span><svg width="28" height="10"><line x1="1" y1="5" x2="27" y2="5" stroke="#0F2238" stroke-width="1.4" stroke-dasharray="6 4"/></svg>mandat (indice de contrôle, sans preuve de détention)</span>
           </div>
           <p class="sch-sources" id="sch-sources"></p>
+          <div class="ligne pas-imprime" style="margin-top:8px"><button type="button" class="btn-petit" id="b-pdf">Schéma en PDF (A4 portrait)</button><span class="aide">Grands groupes : une page de synthèse, puis une page par branche.</span></div>
         </div>
       </div>
       <div class="grille">
@@ -630,8 +632,13 @@ function schemaModele(d) {
   return { N, E, cible, maxR, rangP, lane, alertes };
 }
 
-function schemaDessiner() {
-  const { N, E, cible, maxR, lane } = SCH.m, W = SCH.W, choix = SCH.choix;
+function schemaDessiner() { $("sch-vue").innerHTML = schemaMarques(null, SCH.choix); schemaApplique(); }
+// 11/12/2026 (v0.6) : le dessin est produit en texte, pour l'écran et pour le PDF (filtre = entités retenues sur la page)
+function schemaMarques(filtre, choix) {
+  const { N: NT, E: ET, cible, maxR, lane } = SCH.m, W = SCH.W, garde = (id) => !filtre || filtre.has(id);
+  const ty = filtre ? schemaTasse(filtre) : null;
+  const N = {}; Object.values(NT).forEach((n) => { if (garde(n.id)) N[n.id] = Object.assign({}, n, { y: ty ? ty[n.y] : n.y, enf: n.enf.filter((e) => garde(e.b)), par: n.par.filter((e) => garde(e.a)) }); });
+  const E = ET.filter((e) => garde(e.a) && garde(e.b));
   const sortie = {}, entree = {}, niv = {}, cpt = {};
   Object.values(N).forEach((n) => {
     const o = [...n.enf].sort((a, b) => N[a.b].x - N[b.b].x), p = [...n.par].filter((e) => !(maxR > 0 && N[e.a].t === "pp")).sort((a, b) => N[a.a].x - N[b.a].x);
@@ -680,10 +687,87 @@ function schemaDessiner() {
       formes += '<rect x="' + (x - lw / 2) + '" y="' + (y - h - 30) + '" width="' + lw + '" height="22" rx="11" fill="#A01040"/><text x="' + x + '" y="' + (y - h - 14) + '" text-anchor="middle" font-size="12.5" font-weight="700" fill="#fff">' + echap(t) + "</text>"; }
     formes += "</g>";
   });
-  $("sch-vue").innerHTML = traits + flux + etiq + formes;
-  schemaApplique();
+  return traits + flux + etiq + formes;
 }
 
+// ---------- 11/12/2026 (v0.6, JFD « ok ») : schéma en PDF A4 portrait — page de synthèse puis une page par branche ----------
+// page du PDF : les rangs vides sont resserrés (pas de grand blanc entre les personnes et les détenteurs directs)
+function schemaTasse(filtre) {
+  const ys = [...new Set(Object.values(SCH.m.N).filter((n) => filtre.has(n.id)).map((n) => n.y))].sort((a, b) => b - a), base = ys[0], t = {};
+  ys.forEach((y, i) => (t[y] = base - i * SCH.ROW)); return t;
+}
+function schemaBornes(filtre) {
+  const { N, E, maxR, lane } = SCH.m, W = SCH.W, ty = schemaTasse(filtre), l = Object.values(N).filter((n) => filtre.has(n.id)).map((n) => Object.assign({}, n, { y: ty[n.y] }));
+  const pp = maxR > 0 && E.some((e) => filtre.has(e.a) && filtre.has(e.b) && N[e.a].t === "pp");
+  return { x0: Math.min(...l.map((n) => n.x - W / 2)) - 40, x1: Math.max(...l.map((n) => n.x + W / 2), pp ? lane + 10 : -1e9) + 40,
+    y0: Math.min(...l.map((n) => n.y - hhS(n))) - 50, y1: Math.max(...l.map((n) => n.y + hhS(n))) + 40 };
+}
+function schemaImage(filtre, largeurPx) {
+  const B = schemaBornes(filtre), bw = B.x1 - B.x0, bh = B.y1 - B.y0, k = largeurPx / bw;
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + Math.round(bw * k) + '" height="' + Math.round(bh * k) + '" viewBox="' + B.x0 + " " + B.y0 + " " + bw + " " + bh + '" font-family="Segoe UI, Helvetica, Arial, sans-serif"><rect x="' + B.x0 + '" y="' + B.y0 + '" width="' + bw + '" height="' + bh + '" fill="#fff"/>' + schemaMarques(filtre, null).replace(/stroke="#FAFBFC"/g, 'stroke="#fff"') + "</svg>";
+  return new Promise((ok, ko) => { const im = new Image();
+    im.onload = () => { const cv = document.createElement("canvas"); cv.width = Math.round(bw * k); cv.height = Math.round(bh * k); const cx = cv.getContext("2d"); cx.fillStyle = "#fff"; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(im, 0, 0, cv.width, cv.height); ok({ url: cv.toDataURL("image/png"), r: bh / bw }); };
+    im.onerror = () => ko(new Error("dessin du schéma impossible")); im.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg); });
+}
+function schemaPages() {
+  const { N, E, cible } = SCH.m, tout = new Set(Object.keys(N));
+  const tetes = E.filter((e) => e.b === cible && N[e.a].t !== "pp").map((e) => e.a).filter((x, i, l) => l.indexOf(x) === i).sort((a, b) => N[a].x - N[b].x);
+  const amont = (id, vu) => { vu.add(id); N[id].par.forEach((e) => { if (!vu.has(e.a) && N[e.a].t !== "pp") amont(e.a, vu); }); return vu; };
+  const branches = tetes.map((t) => ({ tete: t, ids: new Set([...amont(t, new Set()), cible]) })).filter((b) => b.ids.size > 2);
+  const petit = tout.size <= 9 || !branches.length;
+  if (petit) return [{ titre: "Structure de détention", ids: tout, synthese: true }];
+  const syn = new Set([cible, ...tetes, ...Object.values(N).filter((n) => n.t === "pp").map((n) => n.id)]);
+  return [{ titre: "Synthèse — détenteurs directs et personnes physiques", ids: syn, synthese: true }]
+    .concat(branches.map((b, i) => ({ titre: "Branche " + (i + 1) + " — " + N[b.tete].nom, ids: b.ids })));
+}
+const pdfTxt = (t) => String(t == null ? "" : t).replace(/→/g, ">").replace(/[  ]/g, " ").replace(/≥/g, ">=").replace(/[^\x20-\x7E -ÿ‘’“”–—…€Œœ]/g, "");
+async function schemaPdf(bouton) {
+  if (!SCH.m) return;
+  const avant = bouton.textContent; bouton.disabled = true; bouton.textContent = "PDF en cours…";
+  try {
+    if (!window.jspdf) await new Promise((ok, ko) => { const sc = document.createElement("script"); sc.src = "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"; sc.onload = ok; sc.onerror = () => ko(new Error("bibliothèque PDF non chargée")); document.head.appendChild(sc); });
+    const { N, E, cible, alertes } = SCH.m, d = SCH.d, soc = d.societe, doc = new window.jspdf.jsPDF({ unit: "mm", format: "a4", orientation: "portrait" });
+    const L = 210, H = 297, M = 15, LU = L - 2 * M, BAS = H - 24;
+    const situation = "Situation au " + new Date(d.interroge_le || Date.now()).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
+    const pages = schemaPages();
+    let y = 0;
+    const ecrire = (t, o) => { o = o || {}; doc.setFont("helvetica", o.gras ? "bold" : o.ital ? "italic" : "normal"); doc.setFontSize(o.taille || 9.5); doc.setTextColor(...(o.c || [15, 34, 56]));
+      doc.splitTextToSize(pdfTxt(t), LU - (o.retrait || 0)).forEach((l) => { if (y > BAS - 4) { doc.addPage(); entete(); } doc.text(l, M + (o.retrait || 0), y); y += (o.taille || 9.5) * 0.43; }); y += o.apres || 1.2; };
+    const entete = () => { doc.setFont("helvetica", "bold"); doc.setFontSize(8.5); doc.setTextColor(51, 131, 139); doc.text("FIDAL Notaires — NOSCO", M, 10);
+      doc.setFont("helvetica", "normal"); doc.setTextColor(92, 107, 122); doc.text(pdfTxt(soc.denomination + " — SIREN " + soc.siren), L - M, 10, { align: "right" });
+      doc.setDrawColor(51, 131, 139); doc.setLineWidth(0.3); doc.line(M, 12, L - M, 12); y = 20; };
+    for (let i = 0; i < pages.length; i++) {
+      const P = pages[i]; if (i) doc.addPage(); entete();
+      if (i === 0) { ecrire(soc.denomination + " — structure de détention", { gras: true, taille: 15, apres: 1 }); ecrire(situation + (pages.length > 1 ? " — synthèse et " + (pages.length - 1) + " branche" + (pages.length > 2 ? "s" : "") : ""), { taille: 9.5, c: [92, 107, 122], apres: 3 }); }
+      ecrire(P.titre, { gras: true, taille: 12, c: [51, 131, 139], apres: 2 });
+      const im = await schemaImage(P.ids, 2000), hMax = P.synthese ? 150 : 175, w = Math.min(LU, hMax / im.r), h = w * im.r;
+      doc.addImage(im.url, "PNG", M + (LU - w) / 2, y, w, h); y += h + 5;
+      if (P.synthese) {
+        const be = Object.values(N).filter((n) => n.be);
+        ecrire("Bénéficiaires effectifs déclarés", { gras: true, taille: 10.5, apres: 1 });
+        (be.length ? be.map((n) => "- " + n.nom + " : " + (n.part != null ? pct(n.part) + " du capital" : "part non déclarée") + (n.votes != null ? ", " + pct(n.votes) + " des droits de vote" : "") + (n.pays ? " — " + (NOMPAYS[n.pays] || n.pays) : "")) : ["Aucun bénéficiaire effectif lu au registre."]).forEach((l) => ecrire(l, { retrait: 3, apres: 0.6 }));
+        y += 1.5; ecrire("Sociétés à remonter (détention calculée de 25 % ou plus)", { gras: true, taille: 10.5, apres: 1 });
+        const toutes = Object.values(N).filter((n) => n.ult != null && n.ult >= 25);
+        (toutes.length ? toutes.map((n) => "- " + n.nom + " : soit " + pct(n.ult) + " du dossier — ses propres bénéficiaires effectifs sont à identifier") : ["Aucune, d'après les parts saisies à ce jour."]).forEach((l) => ecrire(l, { retrait: 3, c: toutes.length ? [160, 16, 64] : [15, 34, 56], apres: 0.6 }));
+      }
+      const parts = E.filter((e) => e.saisie && P.ids.has(e.a) && P.ids.has(e.b));
+      if (parts.length) { y += 1.5; ecrire("Parts entre sociétés et pièces citées", { gras: true, taille: 10.5, apres: 1 });
+        parts.forEach((e) => ecrire("- " + N[e.a].nom + " > " + N[e.b].nom + " : " + pct(e.saisie.pct) + " — " + e.saisie.piece + (e.saisie.par ? " (saisi par " + e.saisie.par + (e.saisie.le ? " le " + new Date(e.saisie.le).toLocaleDateString("fr-FR") : "") + ")" : ""), { retrait: 3, apres: 0.6 })); }
+      if (!P.synthese || pages.length === 1) { const ch = Object.values(N).filter((n) => P.ids.has(n.id) && n.chaines && n.chaines.length);
+        if (ch.length) { y += 1.5; ecrire("Détention calculée dans la société du dossier", { gras: true, taille: 10.5, apres: 1 });
+          ch.forEach((n) => ecrire("- " + n.nom + " : soit " + pct(n.ult) + " — " + n.chaines.map((c) => c.map((e) => N[e.b].nom + " " + pct(e.p)).join(" > ")).join(" ; "), { retrait: 3, apres: 0.6 })); } }
+      if (i === 0 && alertes.length) { y += 1.5; ecrire("Attention : " + alertes.join(" ; ") + ".", { gras: true, c: [160, 16, 64] }); }
+    }
+    const n = doc.getNumberOfPages();
+    for (let p = 1; p <= n; p++) { doc.setPage(p); doc.setDrawColor(210, 216, 222); doc.setLineWidth(0.2); doc.line(M, H - 19, L - M, H - 19);
+      doc.setFont("helvetica", "normal"); doc.setFontSize(7); doc.setTextColor(92, 107, 122);
+      doc.text(doc.splitTextToSize(pdfTxt("Sources : annuaire des entreprises (forme, siège, dirigeants) ; registre des bénéficiaires effectifs (INPI, accès réservé, part déclarée) ; parts entre sociétés saisies à la main d'après les pièces citées. Trait plein : capital (épaisseur selon la part) ; pointillé : mandat, sans preuve de détention. Rectangle : société de capitaux ; triangle : société de personnes ; ovale : personne physique. " + situation + "."), LU - 22), M, H - 15.5);
+      doc.text(p + " / " + n, L - M, H - 15.5, { align: "right" }); }
+    const nom = "NOSCO_" + String(soc.denomination || "societe").replace(/[^A-Za-z0-9]+/g, "_") + "_schema_" + new Date().toISOString().slice(0, 10) + ".pdf";
+    const a = document.createElement("a"); a.href = URL.createObjectURL(doc.output("blob")); a.download = nom; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  } catch (x) { alert("PDF impossible : " + (x.message || x)); }
+  bouton.disabled = false; bouton.textContent = avant;
+}
 function schemaBulle() {
   const b = $("sch-bulle"), n = SCH.choix && SCH.m.N[SCH.choix];
   if (!n) { b.hidden = true; return; }
@@ -795,6 +879,7 @@ function dessiner(d) {
   $("sch-plus").addEventListener("click", () => schemaZoom(1.25));
   $("sch-moins").addEventListener("click", () => schemaZoom(0.8));
   $("sch-ajuste").addEventListener("click", schemaAjuste);
+  $("b-pdf").addEventListener("click", (ev) => schemaPdf(ev.currentTarget));
   try { new ResizeObserver(() => { if (SCH.m) schemaAjuste(); }).observe(s); } catch (x) {}
   window.addEventListener("beforeprint", () => { if (SCH.m) { SCH.choix = null; schemaDessiner(); schemaBulle(); schemaAjuste(); } });
 })();
