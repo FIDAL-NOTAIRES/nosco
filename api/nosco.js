@@ -19,7 +19,8 @@
 // l'étude, de serveur à serveur, avec le jeton machine (X-Fidal-Jeton = variable RBE_JETON, même valeur que sur vitis,
 // marteau, fusion, redpar) — pour la seule lecture ?siren= (les outils maîtres en tirent l'onglet « Parties à l'acte »).
 //
-// Variables : RBE_JETON (bénéficiaires effectifs par VITIS, et accès des autres outils), DATABASE_URL (suivi des
+// Variables : RBE_JETON facultative (sans elle, les bénéficiaires passent par la connexion CARNET de la personne ; elle reste
+// nécessaire pour les appels d'autres outils de serveur à serveur), DATABASE_URL (suivi des
 // vérifications, base Neon commune, table nosco_suivi créée d'office), VITIS_URL et CARNET_URL facultatives.
 //
 // Données personnelles : les bénéficiaires effectifs sont d'accès réservé (art. L. 561-46 du code monétaire et financier,
@@ -91,11 +92,22 @@ async function organigramme(racine, rangs = 3) {
 }
 
 // ---------- bénéficiaires effectifs : relais unique de VITIS vers l'INPI (envoi 150 de VITIS) ----------
-async function beneficiaires(siren) {
+async function beneficiaires(siren, req, qui) {
+  // 11/12/2026 : le jeton machine (RBE_JETON) est facultatif. Sans lui, NOSCO relaie la connexion CARNET de la personne :
+  // VITIS vérifie lui-même auprès de CARNET qu'elle a VITIS, FUSION, MARTEAU ou REDPAR (outils admis par son relais).
   const jeton = String(process.env.RBE_JETON || '');
-  if (jeton.length < 32) return { erreur: 'RBE_JETON absente sur le projet nosco : bénéficiaires effectifs non lus' };
+  const entetes = {};
+  if (jeton.length >= 32) Object.assign(entetes, { 'X-Fidal-Jeton': jeton, 'X-Fidal-Outil': 'nosco' });
+  else {
+    const carnet = String((req && req.headers && req.headers['x-carnet-jeton']) || '');
+    if (!carnet) return { erreur: 'bénéficiaires effectifs non lus : connexion CARNET absente' };
+    const acces = (qui && qui.acces) || {};
+    const outil = ['vitis', 'fusion', 'marteau', 'redpar'].find((o) => Number(acces[o]) > 0);
+    if (!outil) return { erreur: 'bénéficiaires effectifs non lus : ils passent par VITIS, et votre compte n’a ni VITIS, ni FUSION, ni MARTEAU, ni REDPAR' };
+    Object.assign(entetes, { 'X-Carnet-Jeton': carnet, 'X-Fidal-Outil': outil });
+  }
   try {
-    const r = await fetch(VITIS + '/api/rne?be=' + siren, { headers: { 'X-Fidal-Jeton': jeton, 'X-Fidal-Outil': 'nosco' }, signal: AbortSignal.timeout(20000) });
+    const r = await fetch(VITIS + '/api/rne?be=' + siren, { headers: entetes, signal: AbortSignal.timeout(20000) });
     const d = await r.json().catch(() => null);
     if (!r.ok) return { erreur: (d && d.erreur) || 'VITIS — HTTP ' + r.status };
     return d;
@@ -265,7 +277,7 @@ export default async function handler(req, res) {
       if (s.length !== 9) return res.status(400).json({ erreur: 'siren requis (9 chiffres)' });
       const x = await parSiren(s);
       if (!x) return res.status(404).json({ erreur: 'société introuvable dans l\'annuaire des entreprises' });
-      const [org, be] = await Promise.all([organigramme(x), beneficiaires(s)]);
+      const [org, be] = await Promise.all([organigramme(x), beneficiaires(s, req, qui)]);
       const bes = Array.isArray(be && be.beneficiaires) ? be.beneficiaires.filter((b) => b.actif !== false) : [];
       const dirigeants = dirigeantsDe(x);
       // criblage : la société, les sociétés de la chaîne, les dirigeants personnes physiques, les bénéficiaires effectifs
