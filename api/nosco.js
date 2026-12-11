@@ -14,6 +14,8 @@
 //   GET  ?gel=1&nom=&prenoms=&nature=  → criblage d'une personne (physique par défaut, « morale » sinon) sur le registre des gels
 //   GET  ?suivi=CLE                    → état des vérifications d'un dossier (pièces reçues, dates) ; CLE = SIREN ou référence
 //   POST {action:"suivi", cle, pieces} → enregistre cet état (aucune pièce, aucun numéro de document : des cases et des dates)
+//   POST {action:"detention", cle, lien:"SIREN>SIREN", pct, piece} → part du capital entre deux sociétés, saisie d'après les statuts
+//        (pct null : effacée) ; gardée dans la même ligne que le suivi, avec l'auteur et la date (11/12/2026)
 //
 // Accès : la personne connectée par CARNET (en-tête X-Carnet-Jeton) qui a NOSCO ou un outil maître ; OU un autre outil de
 // l'étude, de serveur à serveur, avec le jeton machine (X-Fidal-Jeton = variable RBE_JETON, même valeur que sur vitis,
@@ -243,14 +245,31 @@ export default async function handler(req, res) {
 
     if (req.method === 'POST') {
       let c = req.body; if (typeof c === 'string') { try { c = JSON.parse(c); } catch { c = null; } }
-      if (!c || c.action !== 'suivi') return res.status(400).json({ erreur: 'action inconnue' });
+      if (!c || (c.action !== 'suivi' && c.action !== 'detention')) return res.status(400).json({ erreur: 'action inconnue' });
       const cle = String(c.cle || '').trim().slice(0, 80);
       if (!/^[\w.-]{3,80}$/.test(cle)) return res.status(400).json({ erreur: 'clé de dossier illisible (SIREN ou référence)' });
       const sql = base(); if (!sql) return res.status(503).json({ erreur: 'base non branchée : DATABASE_URL absente du projet nosco' });
       await table(sql);
+      if (c.action === 'detention') {
+        const lien = String(c.lien || '');
+        if (!/^\d{9}>\d{9}$/.test(lien)) return res.status(400).json({ erreur: 'lien illisible (SIREN>SIREN)' });
+        const l = await sql`SELECT etat FROM nosco_suivi WHERE cle = ${cle}`;
+        const detention = { ...((l[0] && l[0].etat && l[0].etat.detention) || {}) };
+        if (c.pct == null) delete detention[lien];
+        else {
+          const p = Math.round(Number(c.pct) * 100) / 100, piece = String(c.piece || '').trim().slice(0, 160);
+          if (!(p > 0 && p <= 100)) return res.status(400).json({ erreur: 'part entre 0,01 et 100 %' });
+          if (piece.length < 4) return res.status(400).json({ erreur: 'pièce justificative à citer' });
+          detention[lien] = { pct: p, piece, par: nomQui.slice(0, 60), le: new Date().toISOString().slice(0, 10) };
+        }
+        await sql`INSERT INTO nosco_suivi (cle, maj, par, etat) VALUES (${cle}, now(), ${nomQui}, ${JSON.stringify({ detention })}::jsonb)
+          ON CONFLICT (cle) DO UPDATE SET maj = now(), par = EXCLUDED.par, etat = nosco_suivi.etat || EXCLUDED.etat`;
+        return res.status(200).json({ ok: true, cle, detention });
+      }
       const etat = { pieces: piecesPropres(c.pieces) };
+      // 11/12/2026 : fusion des clés (les parts entre sociétés, gardées à côté, ne sont plus écrasées)
       await sql`INSERT INTO nosco_suivi (cle, maj, par, etat) VALUES (${cle}, now(), ${nomQui}, ${JSON.stringify(etat)}::jsonb)
-        ON CONFLICT (cle) DO UPDATE SET maj = now(), par = EXCLUDED.par, etat = EXCLUDED.etat`;
+        ON CONFLICT (cle) DO UPDATE SET maj = now(), par = EXCLUDED.par, etat = nosco_suivi.etat || EXCLUDED.etat`;
       return res.status(200).json({ ok: true, cle, n: Object.keys(etat.pieces).length });
     }
     if (req.method !== 'GET') return res.status(405).json({ erreur: 'méthode non admise' });
@@ -260,7 +279,7 @@ export default async function handler(req, res) {
       const sql = base(); if (!sql) return res.status(200).json({ cle, pieces: {}, base: false });
       await table(sql);
       const l = await sql`SELECT maj, par, etat FROM nosco_suivi WHERE cle = ${cle}`;
-      return res.status(200).json({ cle, base: true, pieces: l[0] ? (l[0].etat.pieces || {}) : {}, maj: l[0] ? l[0].maj : null, par: l[0] ? l[0].par : null });
+      return res.status(200).json({ cle, base: true, pieces: l[0] ? (l[0].etat.pieces || {}) : {}, detention: l[0] ? (l[0].etat.detention || {}) : {}, maj: l[0] ? l[0].maj : null, par: l[0] ? l[0].par : null });
     }
     if (q.gel != null) {
       const r = await cribler({ nature: q.nature === 'morale' ? 'morale' : 'physique', nom: String(q.nom || '').slice(0, 120), prenoms: String(q.prenoms || '').slice(0, 120) });
