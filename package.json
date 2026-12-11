@@ -1,0 +1,9 @@
+{
+  "name": "nosco",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "NOSCO — connaissance du client : organigramme des sociétés et liste des vérifications, module commun des outils de l'étude.",
+  "engines": { "node": "22.x" },
+  "dependencies": { "@neondatabase/serverless": "^0.10.4" }
+}
