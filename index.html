@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>NOSCO — Connaissance du client</title>
+<!-- v0.5 (11/12/2026, 23 h 10) : détention calculée jusqu'à la société du dossier (« soit x % du dossier », BE à remonter au-delà de 25 %), alerte au-delà de 100 % -->
 <!-- v0.4 (11/12/2026, 23 h) : ajout à la main, par SIREN, d'un associé société sans mandat (part et pièce obligatoires) -->
 <!-- v0.3 (11/12/2026, 22 h 50) : part du capital entre sociétés saisie à la main d'après les statuts, pièce citée, gardée pour toute l'étude -->
 <!-- v0.2 (11/12/2026, 22 h 40) : schéma de détention « à l'américaine » (formes, drapeaux, capital, courant au clic) -->
@@ -614,7 +615,19 @@ function schemaModele(d) {
   const xs = Object.values(N).map((n) => n.x), ys = Object.values(N).map((n) => n.y);
   const lane = Math.max(...Object.values(N).filter((n) => n.t !== "pp").map((n) => n.x)) + W / 2 + 46;
   SCH.bornes = { x0: Math.min(...xs) - W / 2 - 30, x1: Math.max(Math.max(...xs) + W / 2, maxR > 0 && rangs[rangP] ? lane + 20 : -1e9) + 30, y0: Math.min(...ys) - 90, y1: Math.max(...ys) + 80 };
-  return { N, E, cible, maxR, rangP, lane };
+  // 11/12/2026 (v0.5) : détention calculée jusqu'à la société du dossier, d'après les seules parts SAISIES entre sociétés
+  // (produit des parts le long de chaque chaîne, somme des chaînes) ; contrôle des parts saisies supérieures à 100 %
+  const chaines = (id, vu) => id === cible ? [[]] : N[id].enf.filter((e) => e.cap && e.saisie && N[e.b].t !== "pp" && !vu.has(e.b))
+    .flatMap((e) => chaines(e.b, new Set([...vu, e.b])).map((c) => [e, ...c]));
+  Object.values(N).forEach((n) => {
+    if (n.t === "pp" || n.id === cible) return;
+    n.chaines = chaines(n.id, new Set([n.id])).filter((c) => c.length);
+    n.ult = n.chaines.reduce((t, c) => t + c.reduce((x, e) => x * e.p / 100, 1), 0) * 100;
+    n.ult = n.chaines.length ? Math.round(n.ult * 100) / 100 : null;
+  });
+  const alertes = Object.values(N).map((n) => ({ n, tot: n.par.filter((e) => e.saisie).reduce((t, e) => t + e.p, 0) })).filter((x) => x.tot > 100.005)
+    .map((x) => "parts saisies sur " + x.n.nom + " : " + pct(Math.round(x.tot * 100) / 100) + ", au-delà de 100 %");
+  return { N, E, cible, maxR, rangP, lane, alertes };
 }
 
 function schemaDessiner() {
@@ -656,11 +669,13 @@ function schemaDessiner() {
     const ep = sel ? 3.4 : n.be ? 2.2 : 1.4, enc = estCible ? "#fff" : "#0F2238", sec = estCible ? "#E3F1F2" : "#5C6B7A";
     let f = "", ty1 = y - 2, ty2 = y + 17, fx = x + W / 2 - 34, fy = y - h + 8;
     if (n.t === "pp") { f = '<ellipse cx="' + x + '" cy="' + y + '" rx="' + W / 2 + '" ry="' + h + '" fill="' + fond + '" stroke="' + tr + '" stroke-width="' + ep + '"/>'; fx = x + 66; fy = y - 32; }
-    else if (n.t === "sp") { f = '<polygon points="' + x + "," + (y - h) + " " + (x + W / 2) + "," + (y + h) + " " + (x - W / 2) + "," + (y + h) + '" fill="' + fond + '" stroke="' + tr + '" stroke-width="' + ep + '" stroke-linejoin="round"/>'; ty1 = y + 18; ty2 = y + 37; fx = x - W / 2 + 36; fy = y + h - 22; }
+    else if (n.t === "sp") { f = '<polygon points="' + x + "," + (y - h) + " " + (x + W / 2) + "," + (y + h) + " " + (x - W / 2) + "," + (y + h) + '" fill="' + fond + '" stroke="' + tr + '" stroke-width="' + ep + '" stroke-linejoin="round"/>'; ty1 = y + 12; ty2 = y + 29; fx = x + 16; fy = y - h + 4; }
     else f = '<rect x="' + (x - W / 2) + '" y="' + (y - h) + '" width="' + W + '" height="' + 2 * h + '"' + (n.t === "autre" ? ' rx="14" stroke-dasharray="5 3"' : "") + ' fill="' + fond + '" stroke="' + (n.fiche && n.fiche.introuvable ? "#B25F00" : tr) + '" stroke-width="' + ep + '"/>';
     formes += '<g data-id="' + echap(n.id) + '" style="cursor:pointer">' + f
       + '<text x="' + x + '" y="' + ty1 + '" text-anchor="middle" font-size="14.5" font-weight="700" fill="' + enc + '">' + echap(coupeS(n.nom, n.t === "sp" ? 22 : 26)) + "</text>"
       + '<text x="' + x + '" y="' + ty2 + '" text-anchor="middle" font-size="12.5" fill="' + sec + '">' + echap(coupeS(n.l2 || "", 32)) + "</text>" + drapeau(n.pays, fx, fy);
+    if (n.ult != null) { const fort = n.ult >= 25;
+      formes += '<text x="' + x + '" y="' + (ty2 + 16) + '" text-anchor="middle" font-size="12" font-weight="' + (fort ? 700 : 600) + '" fill="' + (fort ? "#A01040" : "#1F5D63") + '">' + echap("soit " + pct(n.ult) + " du dossier" + (fort ? " · BE à remonter" : "")) + "</text>"; }
     if (n.be) { const t = "BE · " + (n.part != null ? pct(n.part) : "part non déclarée"), lw = Math.max(104, t.length * 7.4 + 18);
       formes += '<rect x="' + (x - lw / 2) + '" y="' + (y - h - 30) + '" width="' + lw + '" height="22" rx="11" fill="#A01040"/><text x="' + x + '" y="' + (y - h - 14) + '" text-anchor="middle" font-size="12.5" font-weight="700" fill="#fff">' + echap(t) + "</text>"; }
     formes += "</g>";
@@ -682,7 +697,12 @@ function schemaBulle() {
   } else {
     const f = n.fiche || {};
     lignes.push(n.t === "sp" ? "Société de personnes" : n.t === "sc" ? "Société de capitaux" : "Autre entité", (f.siren ? "SIREN " + f.siren : "") + (f.siege ? " — " + f.siege : ""));
+    if (n.ult != null) {
+      lignes.push("Détention dans la société du dossier : " + pct(n.ult) + (n.ult >= 25 ? " — au-delà de 25 % : ses bénéficiaires effectifs sont à identifier" : ""));
+      n.chaines.forEach((c) => lignes.push("  " + n.nom + c.map((e) => " → " + SCH.m.N[e.b].nom + " " + pct(e.p)).join("") + (c.length > 1 ? " = " + pct(Math.round(c.reduce((x, e) => x * e.p / 100, 1) * 10000) / 100) : "")));
+    }
   }
+  SCH.m.alertes.forEach((a) => lignes.push("Attention : " + a));
   const liensSoc = SCH.m.E.filter((e) => e.cle && (e.a === n.id || e.b === n.id));
   const saisie = liensSoc.map((e) => { const A = SCH.m.N[e.a], B = SCH.m.N[e.b], s = e.saisie || {};
     return '<form class="sch-saisie" data-cle="' + echap(e.cle) + '"><div class="sch-lien">' + echap(A.nom) + " → " + echap(B.nom) + '<span class="ref">' + echap(e.qualite) + (s.par ? " — part saisie par " + echap(s.par) + (s.le ? " le " + new Date(s.le).toLocaleDateString("fr-FR") : "") : "") + "</span></div>"
@@ -718,7 +738,9 @@ function schemaSources() {
   const parts = (SCH.m ? SCH.m.E : []).filter((e) => e.saisie).map((e) => SCH.m.N[e.a].nom + " → " + SCH.m.N[e.b].nom + " : " + pct(e.saisie.pct) + " — " + e.saisie.piece + (e.saisie.par ? " (saisi par " + e.saisie.par + (e.saisie.le ? " le " + new Date(e.saisie.le).toLocaleDateString("fr-FR") : "") + ")" : ""));
   $("sch-sources").innerHTML = "Sources : annuaire des entreprises (forme, siège, dirigeants) ; registre des bénéficiaires effectifs (INPI, accès réservé, part déclarée)."
     + (parts.length ? " Parts entre sociétés saisies d'après les pièces : " + parts.map(echap).join(" ; ") + "." : "")
-    + " Un trait pointillé entre sociétés est un mandat : la part n'y est pas encore saisie (elle n'est pas publique ; elle se lit dans les statuts).";
+    + " Un trait pointillé entre sociétés est un mandat : la part n'y est pas encore saisie (elle n'est pas publique ; elle se lit dans les statuts)."
+    + " « Soit x % du dossier » : détention calculée d'après les seules parts saisies (produit des parts le long de chaque chaîne) ; une société au-delà de 25 % appelle l'identification de ses propres bénéficiaires effectifs."
+    + (SCH.m && SCH.m.alertes.length ? ' <b style="color:#A01040">Attention : ' + SCH.m.alertes.map(echap).join(" ; ") + ".</b>" : "");
 }
 // enregistrement d'une part entre sociétés (gardée pour toute l'étude, avec la pièce et l'auteur)
 async function associeAjouter(fo, n) {
