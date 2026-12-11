@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>NOSCO — Connaissance du client</title>
+<!-- v0.2 (11/12/2026, 22 h 40) : schéma de détention « à l'américaine » (formes, drapeaux, capital, courant au clic) -->
 <!-- NOSCO v0.1 (11/12/2026) — module commun de connaissance du client de FIDAL Notaires, arbitrages de JFD du 11/12/2026 :
      volet SOCIÉTÉS (organigramme, dirigeants, bénéficiaires effectifs, criblage sur le registre des gels, liste des
      vérifications suivie) et volet PERSONNES PHYSIQUES (fiche, déclaration PPE, criblage, liste). Appelé par les autres
@@ -43,8 +44,31 @@ input,select,textarea{font:15px "Segoe UI",sans-serif;padding:8px 10px;border:1p
 .choix-actions .lien{background:none;border:0;padding:0;color:var(--canard);font:600 14px "Segoe UI",sans-serif;cursor:pointer;text-decoration:underline}
 .grille{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:14px}
 @media(max-width:900px){.grille{grid-template-columns:1fr}.tete{flex-wrap:wrap}.tete .droite{margin-left:0}}
-.fig{position:relative;min-height:160px;border:1px solid var(--trait);border-radius:12px;background:#FAFBFC;overflow:auto}
-.fig svg{display:block}
+/* 11/12/2026 (JFD) : schéma de détention « à l'américaine » — forme = nature juridique, drapeau = pays, détenteur au-dessus,
+   trait plein = capital (épaisseur selon la part), pointillé = mandat ; zoom, déplacement, courant au clic */
+.sch{border:1px solid var(--trait);border-radius:12px;overflow:hidden;background:#fff}
+.sch-tete{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 14px;border-bottom:1px solid var(--trait)}
+.sch-tete b{font-size:14.5px;letter-spacing:.03em;text-transform:uppercase}
+.sch-tete span{font-size:13px;color:var(--gris)}
+.sch-fig{position:relative;height:min(66vh,600px);min-height:400px;background:#FAFBFC}
+.sch-fig>svg{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab;user-select:none;display:block}
+.sch-fig>svg.glisse{cursor:grabbing}
+.sch-outils{position:absolute;right:10px;top:10px;display:flex;flex-direction:column;gap:6px}
+.sch-outils button{width:40px;height:40px;border-radius:9px;border:1px solid var(--trait);background:#fff;color:var(--nuit);font:600 19px "Segoe UI",sans-serif;cursor:pointer}
+.sch-outils button:hover{border-color:var(--nuit)}
+.sch-bulle{position:absolute;left:10px;bottom:10px;max-width:min(380px,calc(100% - 70px));background:#fff;border:1px solid var(--trait);border-radius:10px;padding:10px 34px 10px 12px;font-size:13.5px;box-shadow:0 4px 14px rgba(15,34,56,.10)}
+.sch-bulle b{display:block;font-size:15px}
+.sch-bulle .fermer{position:absolute;right:6px;top:4px;border:0;background:none;font-size:20px;color:var(--gris);cursor:pointer;width:28px;height:28px}
+.sch-legende{display:flex;flex-wrap:wrap;gap:6px 16px;padding:9px 14px;border-top:1px solid var(--trait);font-size:12.5px;color:var(--gris)}
+.sch-legende span{display:inline-flex;align-items:center;gap:6px}
+.sch-legende svg{flex:none}
+.sch-sources{margin:0;padding:0 14px 10px;font-size:12.5px;color:var(--gris)}
+.sch-flux{stroke-dasharray:6 14;animation:sch-coule .55s linear infinite}
+.sch-halo{animation:sch-vibre 1.2s ease-in-out infinite}
+@keyframes sch-coule{to{stroke-dashoffset:-20}}
+@keyframes sch-vibre{50%{stroke-opacity:.12}}
+@media(prefers-reduced-motion:reduce){.sch-flux,.sch-halo{animation:none}}
+@media print{.sch-fig{height:150mm;min-height:0}.sch-flux,.sch-halo{display:none}}
 table{width:100%;border-collapse:collapse;font-size:14px}
 th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--trait);vertical-align:top}
 th{font-size:12px;letter-spacing:.05em;text-transform:uppercase;color:var(--gris);font-weight:600}
@@ -130,12 +154,29 @@ th{font-size:12px;letter-spacing:.05em;text-transform:uppercase;color:var(--gris
         <p class="aide" id="soc-meta"></p>
         <div class="avert" id="soc-avert"></div>
       </div>
-      <div class="grille">
-        <div class="carte">
-          <h2>Organigramme</h2>
-          <p class="aide">Sociétés dirigeantes (indice de contrôle) au-dessus, bénéficiaires effectifs avec leur part du capital et des droits de vote.</p>
-          <div class="fig" id="organigramme"></div>
+      <div class="carte">
+        <h2>Schéma de détention</h2>
+        <p class="aide pas-imprime">Molette ou pincement pour zoomer, glisser pour se déplacer. Un clic sur une entité fait passer le courant dans tout ce qu'elle détient ou dirige, et ouvre sa fiche.</p>
+        <div class="sch">
+          <div class="sch-tete"><b id="sch-titre"></b><span id="sch-date"></span></div>
+          <div class="sch-fig" id="sch-fig">
+            <svg id="organigramme" role="img" aria-label="Schéma de détention"><g id="sch-vue"></g></svg>
+            <div class="sch-outils pas-imprime"><button type="button" id="sch-plus" title="Zoomer" aria-label="Zoomer">+</button><button type="button" id="sch-moins" title="Dézoomer" aria-label="Dézoomer">−</button><button type="button" id="sch-ajuste" title="Ajuster à l'écran" aria-label="Ajuster à l'écran">⤢</button></div>
+            <div class="sch-bulle" id="sch-bulle" hidden></div>
+          </div>
+          <div class="sch-legende">
+            <span><svg width="26" height="16"><rect x="1" y="1" width="24" height="14" fill="#fff" stroke="#0F2238" stroke-width="1.4"/></svg>société de capitaux (SA, SAS, SARL)</span>
+            <span><svg width="24" height="18"><polygon points="12,1 23,17 1,17" fill="#fff" stroke="#0F2238" stroke-width="1.4"/></svg>société de personnes (SCI, SNC, société civile)</span>
+            <span><svg width="26" height="16"><rect x="1" y="1" width="24" height="14" rx="6" fill="#fff" stroke="#0F2238" stroke-width="1.4" stroke-dasharray="3 2"/></svg>autre entité (GIE, association, entité étrangère, non trouvée)</span>
+            <span><svg width="26" height="16"><ellipse cx="13" cy="8" rx="12" ry="7" fill="#fff" stroke="#0F2238" stroke-width="1.4"/></svg>personne physique</span>
+            <span><svg width="26" height="16"><ellipse cx="13" cy="8" rx="12" ry="7" fill="#FBEEF2" stroke="#A01040" stroke-width="2"/></svg>bénéficiaire effectif</span>
+            <span><svg width="28" height="10"><line x1="1" y1="5" x2="27" y2="5" stroke="#0F2238" stroke-width="5"/></svg>capital (épaisseur selon la part)</span>
+            <span><svg width="28" height="10"><line x1="1" y1="5" x2="27" y2="5" stroke="#0F2238" stroke-width="1.4" stroke-dasharray="6 4"/></svg>mandat (indice de contrôle, sans preuve de détention)</span>
+          </div>
+          <p class="sch-sources" id="sch-sources"></p>
         </div>
+      </div>
+      <div class="grille">
         <div class="carte">
           <h2>Criblage — registre national des gels</h2>
           <div class="scroll"><table><thead><tr><th>Nom</th><th>Résultat</th></tr></thead><tbody id="criblage"></tbody></table></div>
@@ -474,41 +515,190 @@ function afficher(d) {
   $("pied-impression").textContent = "Fiche NOSCO établie le " + new Date().toLocaleString("fr-FR") + ". Sources : " + d.sources.join(" ; ") + ".";
 }
 
-// ---------- organigramme dessiné : rangs de sociétés en haut, la société au centre, bénéficiaires effectifs à droite ----------
-function dessiner(d) {
-  const org = d.organigramme, N = org.noeuds, L = org.liens, B = d.beneficiaires;
-  const rangs = Math.max(0, ...N.map((n) => n.rang));
-  const W = 260, H = 64, GX = 40, GY = 70, M = 20;
-  const parRang = []; for (let r = 0; r <= rangs; r++) parRang.push(N.filter((n) => n.rang === r));
-  const largeurRangs = Math.max(1, ...parRang.map((x) => x.length));
-  const colBE = B.length ? 1 : 0;
-  const largeur = M * 2 + largeurRangs * W + (largeurRangs - 1) * GX + (colBE ? GX + W : 0);
-  const hauteur = M * 2 + (rangs + 1) * H + rangs * GY + Math.max(0, (B.length - (rangs + 1)) * (H + 12));
-  const pos = new Map();
-  parRang.forEach((liste, r) => {
-    const y = M + (rangs - r) * (H + GY), total = liste.length * W + (liste.length - 1) * GX, x0 = M + (largeurRangs * W + (largeurRangs - 1) * GX - total) / 2;
-    liste.forEach((n, i) => pos.set(n.siren, { x: x0 + i * (W + GX), y }));
-  });
-  const coupe = (t, n) => (t.length > n ? t.slice(0, n - 1) + "…" : t);
-  let svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + largeur + '" height="' + hauteur + '" viewBox="0 0 ' + largeur + " " + hauteur + '" font-family="Segoe UI,system-ui,sans-serif">';
-  L.forEach((l) => { const a = pos.get(l.de), b = pos.get(l.vers); if (!a || !b) return;
-    const x1 = a.x + W / 2, y1 = a.y + H, x2 = b.x + W / 2, y2 = b.y, ym = (y1 + y2) / 2;
-    svg += '<path d="M' + x1 + " " + y1 + " V" + ym + " H" + x2 + " V" + y2 + '" fill="none" stroke="#5C6B7A" stroke-width="1.4"/>';
-    svg += '<text x="' + ((x1 + x2) / 2) + '" y="' + (ym - 5) + '" text-anchor="middle" font-size="11.5" fill="#5C6B7A" paint-order="stroke" stroke="#FAFBFC" stroke-width="4">' + echap(coupe(l.qualite || "dirige", 30)) + "</text>"; });
-  N.forEach((n) => { const p = pos.get(n.siren); const cible = n.rang === 0;
-    svg += '<rect x="' + p.x + '" y="' + p.y + '" width="' + W + '" height="' + H + '" rx="10" fill="' + (cible ? "#0F2238" : "#fff") + '" stroke="' + (n.introuvable ? "#B25F00" : "#0F2238") + '" stroke-width="1.4"/>';
-    svg += '<text x="' + (p.x + 12) + '" y="' + (p.y + 26) + '" font-size="14" font-weight="700" fill="' + (cible ? "#fff" : "#0F2238") + '">' + echap(coupe(n.denomination || "?", 30)) + "</text>";
-    svg += '<text x="' + (p.x + 12) + '" y="' + (p.y + 46) + '" font-size="12" fill="' + (cible ? "#B8C7D4" : "#5C6B7A") + '">SIREN ' + echap(n.siren) + (n.active === false ? " — fermée" : "") + "</text>"; });
-  if (B.length) { const c = pos.get(d.societe.siren), xb = M + largeurRangs * W + (largeurRangs - 1) * GX + GX;
-    B.forEach((b, i) => { const y = M + i * (H + 12);
-      svg += '<path d="M' + xb + " " + (y + H / 2) + " H" + (xb - GX / 2) + " V" + (c.y + H / 2) + " H" + (c.x + W) + '" fill="none" stroke="#33838B" stroke-width="1.4"/>';
-      svg += '<rect x="' + xb + '" y="' + y + '" width="' + W + '" height="' + H + '" rx="10" fill="#EAF4F5" stroke="#33838B" stroke-width="1.4"/>';
-      svg += '<text x="' + (xb + 12) + '" y="' + (y + 26) + '" font-size="14" font-weight="700" fill="#0F2238">' + echap(coupe(nomPP(b), 30)) + "</text>";
-      const pc = [b.capital_pct != null ? pct(b.capital_pct) + " du capital" : null, b.votes_pct != null ? pct(b.votes_pct) + " des votes" : null].filter(Boolean).join(" · ") || "part non déclarée";
-      svg += '<text x="' + (xb + 12) + '" y="' + (y + 46) + '" font-size="12" fill="#1F5D63">' + echap(pc) + "</text>"; }); }
-  svg += "</svg>";
-  $("organigramme").innerHTML = svg;
+// ---------- 11/12/2026 (JFD) : schéma de détention « à l'américaine » ----------
+// Grammaire retenue : une forme par nature juridique (rectangle = société de capitaux, triangle = société de personnes,
+// ovale = personne physique), drapeau du pays, détenteur AU-DESSUS de la société détenue, société du dossier en bas,
+// trait plein = capital (épaisseur selon la part, pourcentage sur le trait), pointillé = mandat ; bénéficiaires effectifs
+// mis en évidence (bordeaux, part au registre). Zoom, déplacement, et « courant » : un clic sur une entité allume tout ce
+// qu'elle détient ou dirige, directement ou par ses filiales.
+const SCH = { W: 240, ROW: 190, GAP: 56, vue: { k: 1, x: 0, y: 0 }, bornes: null, N: null, E: null, choix: null, d: null };
+const FORMES = [[/^57/, "SAS"], [/^54/, "SARL"], [/^5[56]/, "SA"], [/^5800/, "SE"], [/^5308/, "SCA"], [/^5306/, "SCS"], [/^52/, "SNC"], [/^6540/, "SCI"], [/^65/, "Société civile"], [/^62/, "GIE"], [/^(31|32)/, "Entité étrangère"], [/^92/, "Association"]];
+const formeDe = (c) => { c = String(c || ""); const f = FORMES.find(([r]) => r.test(c)); return f ? f[1] : c ? "forme " + c : "forme non lue"; };
+const natureDe = (c) => { c = String(c || ""); if (/^(52|5306|65)/.test(c)) return "sp"; if (/^5/.test(c)) return "sc"; return "autre"; };
+const PAYS = { FR: ["FRANCE", "FRA", "250", "FRANCAISE", "FRANCAIS"], BE: ["BELGIQUE", "BEL", "056", "BELGE"], LU: ["LUXEMBOURG", "LUX", "442", "LUXEMBOURGEOISE", "LUXEMBOURGEOIS"], CH: ["SUISSE", "CHE", "756"], DE: ["ALLEMAGNE", "DEU", "276", "ALLEMANDE", "ALLEMAND"], IT: ["ITALIE", "ITA", "380", "ITALIENNE", "ITALIEN"], ES: ["ESPAGNE", "ESP", "724", "ESPAGNOLE", "ESPAGNOL"], NL: ["PAYS-BAS", "PAYS BAS", "NLD", "528", "NEERLANDAISE", "NEERLANDAIS"], PT: ["PORTUGAL", "PRT", "620", "PORTUGAISE", "PORTUGAIS"], GB: ["ROYAUME-UNI", "ROYAUME UNI", "GBR", "826", "BRITANNIQUE"], US: ["ETATS-UNIS", "ETATS UNIS", "USA", "840", "AMERICAINE", "AMERICAIN"], MC: ["MONACO", "MCO", "492", "MONEGASQUE"], IE: ["IRLANDE", "IRL", "372", "IRLANDAISE", "IRLANDAIS"], AT: ["AUTRICHE", "AUT", "040", "AUTRICHIENNE", "AUTRICHIEN"] };
+function iso2(v) {
+  if (!v) return null;
+  const t = String(v).normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase().trim();
+  if (PAYS[t]) return t;
+  for (const [k, l] of Object.entries(PAYS)) if (l.includes(t)) return k;
+  return t.length <= 3 ? t : t.slice(0, 3);
 }
+const NOMPAYS = { FR: "France", BE: "Belgique", LU: "Luxembourg", CH: "Suisse", DE: "Allemagne", IT: "Italie", ES: "Espagne", NL: "Pays-Bas", PT: "Portugal", GB: "Royaume-Uni", US: "États-Unis", MC: "Monaco", IE: "Irlande", AT: "Autriche" };
+const TRI = { FR: ["v", "#0055A4", "#fff", "#EF4135"], BE: ["v", "#000", "#FDDA24", "#EF3340"], IT: ["v", "#009246", "#fff", "#CE2B37"], IE: ["v", "#169B62", "#fff", "#FF883E"], LU: ["h", "#ED2939", "#fff", "#00A1DE"], DE: ["h", "#000", "#DD0000", "#FFCE00"], NL: ["h", "#AE1C28", "#fff", "#21468B"], AT: ["h", "#ED2939", "#fff", "#ED2939"] };
+function drapeau(c, x, y) {
+  if (!c) return "";
+  const cadre = '<rect width="24" height="16" fill="none" stroke="#9AA6B2" stroke-width=".8"/>';
+  let s = '<g transform="translate(' + x + " " + y + ')">';
+  const t = TRI[c];
+  if (t) for (let i = 0; i < 3; i++) s += t[0] === "v" ? '<rect x="' + i * 8 + '" width="8" height="16" fill="' + t[i + 1] + '"/>' : '<rect y="' + (i * 16) / 3 + '" width="24" height="' + 16 / 3 + '" fill="' + t[i + 1] + '"/>';
+  else if (c === "CH") s += '<rect width="24" height="16" fill="#DA291C"/><rect x="10" y="3" width="4" height="10" fill="#fff"/><rect x="7" y="6" width="10" height="4" fill="#fff"/>';
+  else if (c === "ES") s += '<rect width="24" height="16" fill="#AA151B"/><rect y="4" width="24" height="8" fill="#F1BF00"/>';
+  else if (c === "MC") s += '<rect width="24" height="8" fill="#CE1126"/><rect y="8" width="24" height="8" fill="#fff"/>';
+  else if (c === "PT") s += '<rect width="24" height="16" fill="#DA291C"/><rect width="10" height="16" fill="#046A38"/>';
+  else if (c === "GB") s += '<rect width="24" height="16" fill="#012169"/><path d="M0 0L24 16M24 0L0 16" stroke="#fff" stroke-width="3"/><path d="M0 0L24 16M24 0L0 16" stroke="#C8102E" stroke-width="1.2"/><path d="M12 0V16M0 8H24" stroke="#fff" stroke-width="5"/><path d="M12 0V16M0 8H24" stroke="#C8102E" stroke-width="3"/>';
+  else if (c === "US") { for (let i = 0; i < 7; i++) s += '<rect y="' + (i * 16) / 7 + '" width="24" height="' + 16 / 7 + '" fill="' + (i % 2 ? "#fff" : "#B22234") + '"/>'; s += '<rect width="11" height="8.6" fill="#3C3B6E"/>'; }
+  else return '<g transform="translate(' + x + " " + y + ')"><rect width="30" height="16" rx="3" fill="#EEF1F4" stroke="#9AA6B2" stroke-width=".8"/><text x="15" y="12" text-anchor="middle" font-size="10" font-weight="700" fill="#5C6B7A">' + echap(c) + "</text></g>";
+  return s + cadre + "</g>";
+}
+const villeDe = (siege) => { const m = String(siege || "").match(/\b\d{5}\s+(.+)$/); return m ? m[1].replace(/\s+\d+$/, "").toLowerCase().replace(/(^|[\s-])\S/g, (x) => x.toUpperCase()) : ""; };
+const cleNom = (p) => [p.nom, String(p.prenoms || "").split(" ")[0]].map((x) => String(x || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase().trim()).join("|");
+const coupeS = (t, n) => (t.length > n ? t.slice(0, n - 1) + "…" : t);
+const hhS = (n) => (n.t === "sp" ? 56 : 40);
+
+function schemaModele(d) {
+  const cible = "pm|" + d.societe.siren, N = {}, E = [];
+  d.organigramme.noeuds.forEach((n) => {
+    const t = n.introuvable ? "autre" : natureDe(n.nature_juridique);
+    N["pm|" + n.siren] = { id: "pm|" + n.siren, t, nom: n.denomination || "?", rang: n.rang, pays: n.introuvable ? null : /^(31|32)/.test(String(n.nature_juridique || "")) ? "?" : "FR",
+      l2: n.introuvable ? "non trouvée à l'annuaire" : formeDe(n.nature_juridique) + (villeDe(n.siege) ? " · " + villeDe(n.siege) : ""),
+      fiche: n, enf: [], par: [] };
+  });
+  d.organigramme.liens.forEach((l) => { if (N["pm|" + l.de] && N["pm|" + l.vers]) E.push({ a: "pm|" + l.de, b: "pm|" + l.vers, cap: false, qualite: l.qualite || "dirige" }); });
+  const maxR = Math.max(0, ...Object.values(N).map((n) => n.rang)), rangP = maxR + 1;
+  (d.beneficiaires || []).forEach((b) => {
+    const id = "pp|" + cleNom(b);
+    if (!N[id]) N[id] = { id, t: "pp", nom: nomPP(b), rang: rangP, be: true, part: b.capital_pct, votes: b.votes_pct, pays: iso2(b.pays_residence) || iso2(b.nationalite), qualites: [], fiche: b, enf: [], par: [] };
+    E.push({ a: id, b: cible, cap: true, p: b.capital_pct });
+  });
+  (d.dirigeants || []).filter((p) => p.nature === "physique").forEach((p) => {
+    const id = "pp|" + cleNom(p);
+    if (N[id]) { N[id].qualites.push(p.qualite); return; }
+    N[id] = { id, t: "pp", nom: nomPP(p), rang: rangP, be: false, pays: iso2(p.nationalite), qualites: [p.qualite], fiche: p, enf: [], par: [] };
+    E.push({ a: id, b: cible, cap: false, qualite: p.qualite || "dirigeant" });
+  });
+  Object.values(N).forEach((n) => { if (n.t === "pp") n.l2 = n.qualites.filter(Boolean).join(", ") || (n.be ? "Bénéficiaire effectif" : ""); });
+  E.forEach((e, i) => { e.i = i; N[e.a].enf.push(e); N[e.b].par.push(e); });
+  // placement : rangs de haut en bas, chaque détenteur au-dessus de ce qu'il détient (barycentre, puis écartement)
+  const { W, ROW, GAP } = SCH, rangs = [];
+  for (let r = 0; r <= rangP; r++) rangs.push(Object.values(N).filter((n) => n.rang === r));
+  const etale = (l) => { if (!l.length) return; l.sort((a, b) => a.x - b.x); const v = l.reduce((t, n) => t + n.x, 0) / l.length;
+    for (let i = 1; i < l.length; i++) l[i].x = Math.max(l[i].x, l[i - 1].x + W + GAP);
+    const dx = l.reduce((t, n) => t + n.x, 0) / l.length - v; l.forEach((n) => (n.x -= dx)); };
+  rangs.forEach((l, r) => { l.forEach((n, i) => { const xs = n.enf.map((e) => N[e.b].x).filter((x) => x != null); n.x = r === 0 || !xs.length ? 0 : xs.reduce((a, b) => a + b, 0) / xs.length + i * 0.01; }); etale(l); l.forEach((n) => (n.y = (rangP - r) * ROW)); });
+  for (let r = maxR - 1; r >= 0; r--) { const l = rangs[r]; l.forEach((n) => { const xs = n.par.filter((e) => N[e.a].rang <= maxR).map((e) => N[e.a].x); if (xs.length) n.x = xs.reduce((a, b) => a + b, 0) / xs.length; }); etale(l); }
+  if (!rangs[rangP].length) rangs.pop();
+  const xs = Object.values(N).map((n) => n.x), ys = Object.values(N).map((n) => n.y);
+  const lane = Math.max(...Object.values(N).filter((n) => n.t !== "pp").map((n) => n.x)) + W / 2 + 46;
+  SCH.bornes = { x0: Math.min(...xs) - W / 2 - 30, x1: Math.max(Math.max(...xs) + W / 2, maxR > 0 && rangs[rangP] ? lane + 20 : -1e9) + 30, y0: Math.min(...ys) - 90, y1: Math.max(...ys) + 80 };
+  return { N, E, cible, maxR, rangP, lane };
+}
+
+function schemaDessiner() {
+  const { N, E, cible, maxR, lane } = SCH.m, W = SCH.W, choix = SCH.choix;
+  const sortie = {}, entree = {}, niv = {}, cpt = {};
+  Object.values(N).forEach((n) => {
+    const o = [...n.enf].sort((a, b) => N[a.b].x - N[b.b].x), p = [...n.par].filter((e) => !(maxR > 0 && N[e.a].t === "pp")).sort((a, b) => N[a.a].x - N[b.a].x);
+    o.forEach((e, i) => (sortie[e.i] = n.x + (i - (o.length - 1) / 2) * 44));
+    // triangle : tous les détenteurs entrent par la pointe (barre commune) ; rectangle : entrées réparties sur le haut
+    p.forEach((e, i) => (entree[e.i] = n.t === "sp" ? n.x : n.x + (i - (p.length - 1) / 2) * Math.min(40, (W - 60) / Math.max(1, p.length - 1))));
+  });
+  Object.values(N).sort((a, b) => a.x - b.x).forEach((n) => { if (n.par.length) { cpt[n.rang] = cpt[n.rang] || 0; niv[n.id] = cpt[n.rang]++; } });
+  const aval = new Set();
+  if (choix) { const va = (id) => N[id].enf.forEach((e) => { if (!aval.has(e)) { aval.add(e); va(e.b); } }); va(choix); }
+  const P = Object.values(N).filter((n) => n.t === "pp"), yBus = P.length ? P[0].y + 40 + 34 : 0;
+  let traits = "", flux = "", etiq = "", formes = "";
+  E.forEach((e) => {
+    const A = N[e.a], B = N[e.b], x1 = sortie[e.i], y1 = A.y + hhS(A);
+    let d, l;
+    if (A.t === "pp" && maxR > 0) {
+      // personnes au-dessus d'une chaîne de sociétés : descente commune par la droite, entrée par le flanc de la société du dossier
+      const yE = B.y + (B.t === "sp" ? 26 : 0), xE = B.t === "sp" ? B.x + W / 2 - 22 : B.x + W / 2;
+      d = "M" + x1 + " " + y1 + "V" + yBus + "H" + lane + "V" + yE + "H" + xE;
+    } else {
+      const x2 = entree[e.i]; let y2 = B.y - hhS(B);
+      if (B.t === "sp") y2 += Math.abs(x2 - B.x) * ((2 * hhS(B)) / W);
+      const ym = B.y - hhS(B) - 30 - 14 * (niv[B.id] || 0);
+      d = "M" + x1 + " " + y1 + "V" + Math.min(ym, y2 - 8) + "H" + x2 + "V" + y2;
+    }
+    const lit = aval.has(e), w = e.cap ? (e.p != null ? Math.max(1.8, (e.p / 100) * 12) : 2.4) : 1.4;
+    traits += '<path d="' + d + '" fill="none" stroke="#0F2238" stroke-opacity="' + (choix && !lit ? 0.22 : 0.85) + '" stroke-width="' + w + '" stroke-linejoin="round"' + (e.cap ? "" : ' stroke-dasharray="6 5"') + "/>";
+    if (lit) flux += '<path d="' + d + '" fill="none" stroke="#FFC83D" stroke-opacity=".45" stroke-width="' + (w + 8) + '" stroke-linejoin="round" class="sch-halo"/><path d="' + d + '" fill="none" stroke="#FFD84D" stroke-width="' + Math.max(2.5, w * 0.6) + '" stroke-linecap="round" class="sch-flux"/>';
+    const g = x1 <= A.x, tx = x1 + (g ? -8 : 8), txt = e.cap ? (e.p != null ? pct(e.p) : "part non déclarée") : coupeS(e.qualite, 22);
+    etiq += '<text x="' + tx + '" y="' + (y1 + 20) + '" text-anchor="' + (g ? "end" : "start") + '" font-size="' + (e.cap ? 14 : 12.5) + '" font-weight="' + (e.cap ? 700 : 400) + '" fill="' + (e.cap ? "#0F2238" : "#5C6B7A") + '" paint-order="stroke" stroke="#FAFBFC" stroke-width="4">' + echap(txt) + "</text>";
+  });
+  Object.values(N).forEach((n) => {
+    const estCible = n.id === cible, sel = n.id === choix, h = hhS(n), x = n.x, y = n.y;
+    const fond = estCible ? "#33838B" : n.be ? "#FBEEF2" : "#fff", tr = estCible ? "#0F2238" : n.be ? "#A01040" : "#0F2238";
+    const ep = sel ? 3.4 : n.be ? 2.2 : 1.4, enc = estCible ? "#fff" : "#0F2238", sec = estCible ? "#E3F1F2" : "#5C6B7A";
+    let f = "", ty1 = y - 2, ty2 = y + 17, fx = x + W / 2 - 34, fy = y - h + 8;
+    if (n.t === "pp") { f = '<ellipse cx="' + x + '" cy="' + y + '" rx="' + W / 2 + '" ry="' + h + '" fill="' + fond + '" stroke="' + tr + '" stroke-width="' + ep + '"/>'; fx = x + 66; fy = y - 32; }
+    else if (n.t === "sp") { f = '<polygon points="' + x + "," + (y - h) + " " + (x + W / 2) + "," + (y + h) + " " + (x - W / 2) + "," + (y + h) + '" fill="' + fond + '" stroke="' + tr + '" stroke-width="' + ep + '" stroke-linejoin="round"/>'; ty1 = y + 18; ty2 = y + 37; fx = x - W / 2 + 36; fy = y + h - 22; }
+    else f = '<rect x="' + (x - W / 2) + '" y="' + (y - h) + '" width="' + W + '" height="' + 2 * h + '"' + (n.t === "autre" ? ' rx="14" stroke-dasharray="5 3"' : "") + ' fill="' + fond + '" stroke="' + (n.fiche && n.fiche.introuvable ? "#B25F00" : tr) + '" stroke-width="' + ep + '"/>';
+    formes += '<g data-id="' + echap(n.id) + '" style="cursor:pointer">' + f
+      + '<text x="' + x + '" y="' + ty1 + '" text-anchor="middle" font-size="14.5" font-weight="700" fill="' + enc + '">' + echap(coupeS(n.nom, n.t === "sp" ? 22 : 26)) + "</text>"
+      + '<text x="' + x + '" y="' + ty2 + '" text-anchor="middle" font-size="12.5" fill="' + sec + '">' + echap(coupeS(n.l2 || "", 32)) + "</text>" + drapeau(n.pays, fx, fy);
+    if (n.be) { const t = "BE · " + (n.part != null ? pct(n.part) : "part non déclarée"), lw = Math.max(104, t.length * 7.4 + 18);
+      formes += '<rect x="' + (x - lw / 2) + '" y="' + (y - h - 30) + '" width="' + lw + '" height="22" rx="11" fill="#A01040"/><text x="' + x + '" y="' + (y - h - 14) + '" text-anchor="middle" font-size="12.5" font-weight="700" fill="#fff">' + echap(t) + "</text>"; }
+    formes += "</g>";
+  });
+  $("sch-vue").innerHTML = traits + flux + etiq + formes;
+  schemaApplique();
+}
+
+function schemaBulle() {
+  const b = $("sch-bulle"), n = SCH.choix && SCH.m.N[SCH.choix];
+  if (!n) { b.hidden = true; return; }
+  const C = Object.values((SCH.d && SCH.d.criblage) || {}).find((c) => String(c.nom).toUpperCase() === String(n.nom).toUpperCase());
+  const lignes = [];
+  if (n.t === "pp") {
+    lignes.push(n.be ? "Bénéficiaire effectif" + (n.part != null ? " — " + pct(n.part) + " du capital" : "") + (n.votes != null ? ", " + pct(n.votes) + " des droits de vote" : "") : "Dirigeant");
+    if (n.l2 && n.l2 !== "Bénéficiaire effectif") lignes.push("Qualité : " + n.l2);
+    if (n.pays) lignes.push("Pays : " + (NOMPAYS[n.pays] || n.pays));
+    if (n.fiche && n.fiche.naissance) lignes.push("Né(e) en " + n.fiche.naissance);
+  } else {
+    const f = n.fiche || {};
+    lignes.push(n.t === "sp" ? "Société de personnes" : n.t === "sc" ? "Société de capitaux" : "Autre entité", (f.siren ? "SIREN " + f.siren : "") + (f.siege ? " — " + f.siege : ""));
+    const vers = n.enf.map((e) => (e.cap ? pct(e.p) : e.qualite) + " de " + SCH.m.N[e.b].nom);
+    if (vers.length) lignes.push(vers.join(" ; "));
+  }
+  b.innerHTML = '<button type="button" class="fermer" aria-label="Fermer">×</button><b>' + echap(n.nom) + "</b>" + lignes.filter(Boolean).map((l) => "<div>" + echap(l) + "</div>").join("") + (C ? '<div style="margin-top:4px">' + pastilleGel(C) + "</div>" : "");
+  b.hidden = false;
+  b.querySelector(".fermer").addEventListener("click", () => { SCH.choix = null; schemaDessiner(); schemaBulle(); });
+}
+function schemaApplique() { $("sch-vue").setAttribute("transform", "translate(" + SCH.vue.x + " " + SCH.vue.y + ") scale(" + SCH.vue.k + ")"); }
+function schemaAjuste() {
+  const s = $("organigramme"), w = s.clientWidth, h = s.clientHeight, B = SCH.bornes; if (!B || !w) return;
+  const bw = B.x1 - B.x0, bh = B.y1 - B.y0, k = Math.min(w / bw, h / bh, 1.2);
+  SCH.vue = { k, x: (w - bw * k) / 2 - B.x0 * k, y: (h - bh * k) / 2 - B.y0 * k }; schemaApplique();
+}
+function schemaZoom(f, mx, my) {
+  const s = $("organigramme"); if (mx == null) { mx = s.clientWidth / 2; my = s.clientHeight / 2; }
+  const v = SCH.vue, k = Math.min(4, Math.max(0.2, v.k * f)); v.x = mx - ((mx - v.x) * k) / v.k; v.y = my - ((my - v.y) * k) / v.k; v.k = k; schemaApplique();
+}
+function dessiner(d) {
+  SCH.d = d; SCH.choix = null; SCH.m = schemaModele(d);
+  $("sch-titre").textContent = d.societe.denomination + " — structure de détention";
+  $("sch-date").textContent = "Situation au " + new Date(d.interroge_le || Date.now()).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
+  $("sch-sources").textContent = "Sources : annuaire des entreprises (forme, siège, dirigeants) ; registre des bénéficiaires effectifs (INPI, accès réservé, part déclarée). Les traits pointillés entre sociétés sont des mandats : la répartition du capital entre sociétés n'est pas publique et se complète d'après les statuts.";
+  schemaDessiner(); schemaBulle(); schemaAjuste();
+}
+(function schemaGestes() {
+  const s = $("organigramme"), pts = new Map(); let bouge = 0, pince = null;
+  s.addEventListener("wheel", (e) => { e.preventDefault(); const r = s.getBoundingClientRect(); schemaZoom(Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top); }, { passive: false });
+  s.addEventListener("pointerdown", (e) => { try { s.setPointerCapture(e.pointerId); } catch (x) {} pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); bouge = 0; s.classList.add("glisse");
+    if (pts.size === 2) { const [a, b] = [...pts.values()]; pince = Math.hypot(a.x - b.x, a.y - b.y); } });
+  s.addEventListener("pointermove", (e) => { const p = pts.get(e.pointerId); if (!p) return; const dx = e.clientX - p.x, dy = e.clientY - p.y; bouge += Math.abs(dx) + Math.abs(dy);
+    if (pts.size === 1) { SCH.vue.x += dx; SCH.vue.y += dy; schemaApplique(); } p.x = e.clientX; p.y = e.clientY;
+    if (pts.size === 2 && pince) { const [a, b] = [...pts.values()], dd = Math.hypot(a.x - b.x, a.y - b.y), r = s.getBoundingClientRect(); schemaZoom(dd / pince, (a.x + b.x) / 2 - r.left, (a.y + b.y) / 2 - r.top); pince = dd; } });
+  const fin = (e) => { pts.delete(e.pointerId); if (pts.size < 2) pince = null; if (!pts.size) s.classList.remove("glisse"); };
+  s.addEventListener("pointerup", (e) => { if (bouge < 6 && SCH.m) { const g = document.elementFromPoint(e.clientX, e.clientY); const n = g && g.closest && g.closest("[data-id]"); SCH.choix = n ? n.dataset.id : null; schemaDessiner(); schemaBulle(); } fin(e); });
+  s.addEventListener("pointercancel", fin);
+  $("sch-plus").addEventListener("click", () => schemaZoom(1.25));
+  $("sch-moins").addEventListener("click", () => schemaZoom(0.8));
+  $("sch-ajuste").addEventListener("click", schemaAjuste);
+  try { new ResizeObserver(() => { if (SCH.m) schemaAjuste(); }).observe(s); } catch (x) {}
+  window.addEventListener("beforeprint", () => { if (SCH.m) { SCH.choix = null; schemaDessiner(); schemaBulle(); schemaAjuste(); } });
+})();
 
 // ---------- suivi des vérifications, gardé pour toute l'étude ----------
 async function suiviCharger(cle, liste, cible, etatId) {
