@@ -317,6 +317,7 @@ export default async function handler(req, res) {
       return res.status(200).json({
         societe: fiche(x), dirigeants, organigramme: org,
         beneficiaires: bes, beneficiaires_erreur: be && be.erreur ? be.erreur : null,
+        rne: be && be.societe_rne ? be.societe_rne : null,   // 12/12/2026 : capital et dirigeants datés, lus au RNE par VITIS
         criblage, liste: listeSociete(fiche(x), dirigeants, bes),
         interroge_le: new Date().toISOString(),
         sources: ['Annuaire des entreprises (recherche-entreprises.api.gouv.fr)', 'Registre national des entreprises — INPI, bénéficiaires effectifs (accès réservé, par VITIS)', 'Registre national des gels — DG Trésor'],
