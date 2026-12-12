@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>NOSCO — Connaissance du client</title>
+<!-- v0.7 (12/12/2026, arbitrages vocaux de JFD du 12/12) : vignette au survol de chaque entité du schéma (sans clic) ; formule des sources validée en bas du schéma ; « non déclaré » quand le registre ne donne pas le pourcentage -->
 <!-- v0.6 (11/12/2026, 23 h 20) : schéma en PDF A4 portrait (synthèse + une page par branche au-delà de 9 entités), sources en pied de page -->
 <!-- v0.5 (11/12/2026, 23 h 10) : détention calculée jusqu'à la société du dossier (« soit x % du dossier », BE à remonter au-delà de 25 %), alerte au-delà de 100 % -->
 <!-- v0.4 (11/12/2026, 23 h) : ajout à la main, par SIREN, d'un associé société sans mandat (part et pièce obligatoires) -->
@@ -68,6 +69,9 @@ input,select,textarea{font:15px "Segoe UI",sans-serif;padding:8px 10px;border:1p
 .sch-legende svg{flex:none}
 .sch-sources{margin:0;padding:0 14px 10px;font-size:12.5px;color:var(--gris)}
 .sch-bulle{max-height:calc(100% - 20px);overflow:auto}
+.sch-vign{position:absolute;z-index:6;pointer-events:none;max-width:300px;background:#0F2238;color:#fff;border-radius:8px;padding:8px 11px;font-size:12.5px;line-height:1.45;box-shadow:0 6px 18px rgba(15,34,56,.28)}
+.sch-vign b{display:block;font-size:13.5px;margin-bottom:3px}.sch-vign span{color:#B8C7D4}
+@media print{.sch-vign{display:none}}
 .sch-saisies{margin-top:10px;border-top:1px solid var(--trait);padding-top:8px}
 .sch-saisies-titre{font-weight:700;font-size:13px;margin-bottom:4px}
 .sch-saisie{display:grid;grid-template-columns:110px minmax(0,1fr);gap:6px 10px;padding:8px 0;border-bottom:1px solid var(--trait)}
@@ -178,6 +182,7 @@ th{font-size:12px;letter-spacing:.05em;text-transform:uppercase;color:var(--gris
             <svg id="organigramme" role="img" aria-label="Schéma de détention"><g id="sch-vue"></g></svg>
             <div class="sch-outils pas-imprime"><button type="button" id="sch-plus" title="Zoomer" aria-label="Zoomer">+</button><button type="button" id="sch-moins" title="Dézoomer" aria-label="Dézoomer">−</button><button type="button" id="sch-ajuste" title="Ajuster à l'écran" aria-label="Ajuster à l'écran">⤢</button></div>
             <div class="sch-bulle" id="sch-bulle" hidden></div>
+            <div class="sch-vign" id="sch-vign" hidden role="tooltip"></div>
           </div>
           <div class="sch-legende">
             <span><svg width="26" height="16"><rect x="1" y="1" width="24" height="14" fill="#fff" stroke="#0F2238" stroke-width="1.4"/></svg>société de capitaux (SA, SAS, SARL)</span>
@@ -667,7 +672,7 @@ function schemaMarques(filtre, choix) {
     const lit = aval.has(e), w = e.cap ? (e.p != null ? Math.max(1.8, (e.p / 100) * 12) : 2.4) : 1.4;
     traits += '<path d="' + d + '" fill="none" stroke="#0F2238" stroke-opacity="' + (choix && !lit ? 0.22 : 0.85) + '" stroke-width="' + w + '" stroke-linejoin="round"' + (e.cap ? "" : ' stroke-dasharray="6 5"') + "/>";
     if (lit) flux += '<path d="' + d + '" fill="none" stroke="#FFC83D" stroke-opacity=".45" stroke-width="' + (w + 8) + '" stroke-linejoin="round" class="sch-halo"/><path d="' + d + '" fill="none" stroke="#FFD84D" stroke-width="' + Math.max(2.5, w * 0.6) + '" stroke-linecap="round" class="sch-flux"/>';
-    const g = x1 <= A.x, tx = x1 + (g ? -8 : 8), txt = e.cap ? (e.p != null ? pct(e.p) : "part non déclarée") : coupeS(e.qualite, 22);
+    const g = x1 <= A.x, tx = x1 + (g ? -8 : 8), txt = e.cap ? (e.p != null ? pct(e.p) : "non déclaré") : coupeS(e.qualite, 22);
     etiq += '<text x="' + tx + '" y="' + (y1 + 20) + '" text-anchor="' + (g ? "end" : "start") + '" font-size="' + (e.cap ? 14 : 12.5) + '" font-weight="' + (e.cap ? 700 : 400) + '" fill="' + (e.cap ? "#0F2238" : "#5C6B7A") + '" paint-order="stroke" stroke="#FAFBFC" stroke-width="4">' + echap(txt) + "</text>";
   });
   Object.values(N).forEach((n) => {
@@ -683,7 +688,7 @@ function schemaMarques(filtre, choix) {
       + '<text x="' + x + '" y="' + ty2 + '" text-anchor="middle" font-size="12.5" fill="' + sec + '">' + echap(coupeS(n.l2 || "", 32)) + "</text>" + drapeau(n.pays, fx, fy);
     if (n.ult != null) { const fort = n.ult >= 25;
       formes += '<text x="' + x + '" y="' + (ty2 + 16) + '" text-anchor="middle" font-size="12" font-weight="' + (fort ? 700 : 600) + '" fill="' + (fort ? "#A01040" : "#1F5D63") + '">' + echap("soit " + pct(n.ult) + " du dossier" + (fort ? " · BE à remonter" : "")) + "</text>"; }
-    if (n.be) { const t = "BE · " + (n.part != null ? pct(n.part) : "part non déclarée"), lw = Math.max(104, t.length * 7.4 + 18);
+    if (n.be) { const t = "BE · " + (n.part != null ? pct(n.part) : "non déclaré"), lw = Math.max(104, t.length * 7.4 + 18);
       formes += '<rect x="' + (x - lw / 2) + '" y="' + (y - h - 30) + '" width="' + lw + '" height="22" rx="11" fill="#A01040"/><text x="' + x + '" y="' + (y - h - 14) + '" text-anchor="middle" font-size="12.5" font-weight="700" fill="#fff">' + echap(t) + "</text>"; }
     formes += "</g>";
   });
@@ -745,7 +750,7 @@ async function schemaPdf(bouton) {
       if (P.synthese) {
         const be = Object.values(N).filter((n) => n.be);
         ecrire("Bénéficiaires effectifs déclarés", { gras: true, taille: 10.5, apres: 1 });
-        (be.length ? be.map((n) => "- " + n.nom + " : " + (n.part != null ? pct(n.part) + " du capital" : "part non déclarée") + (n.votes != null ? ", " + pct(n.votes) + " des droits de vote" : "") + (n.pays ? " — " + (NOMPAYS[n.pays] || n.pays) : "")) : ["Aucun bénéficiaire effectif lu au registre."]).forEach((l) => ecrire(l, { retrait: 3, apres: 0.6 }));
+        (be.length ? be.map((n) => "- " + n.nom + " : " + (n.part != null ? pct(n.part) + " du capital" : "non déclaré") + (n.votes != null ? ", " + pct(n.votes) + " des droits de vote" : "") + (n.pays ? " — " + (NOMPAYS[n.pays] || n.pays) : "")) : ["Aucun bénéficiaire effectif lu au registre."]).forEach((l) => ecrire(l, { retrait: 3, apres: 0.6 }));
         y += 1.5; ecrire("Sociétés à remonter (détention calculée de 25 % ou plus)", { gras: true, taille: 10.5, apres: 1 });
         const toutes = Object.values(N).filter((n) => n.ult != null && n.ult >= 25);
         (toutes.length ? toutes.map((n) => "- " + n.nom + " : soit " + pct(n.ult) + " du dossier — ses propres bénéficiaires effectifs sont à identifier") : ["Aucune, d'après les parts saisies à ce jour."]).forEach((l) => ecrire(l, { retrait: 3, c: toutes.length ? [160, 16, 64] : [15, 34, 56], apres: 0.6 }));
@@ -761,13 +766,59 @@ async function schemaPdf(bouton) {
     const n = doc.getNumberOfPages();
     for (let p = 1; p <= n; p++) { doc.setPage(p); doc.setDrawColor(210, 216, 222); doc.setLineWidth(0.2); doc.line(M, H - 19, L - M, H - 19);
       doc.setFont("helvetica", "normal"); doc.setFontSize(7); doc.setTextColor(92, 107, 122);
-      doc.text(doc.splitTextToSize(pdfTxt("Sources : annuaire des entreprises (forme, siège, dirigeants) ; registre des bénéficiaires effectifs (INPI, accès réservé, part déclarée) ; parts entre sociétés saisies à la main d'après les pièces citées. Trait plein : capital (épaisseur selon la part) ; pointillé : mandat, sans preuve de détention. Rectangle : société de capitaux ; triangle : société de personnes ; ovale : personne physique. " + situation + "."), LU - 22), M, H - 15.5);
+      doc.text(doc.splitTextToSize(pdfTxt("Sources : Registre national des entreprises (INPI), dirigeants et bénéficiaires effectifs, données lues le " + new Date((SCH.d && SCH.d.interroge_le) || Date.now()).toLocaleDateString("fr-FR") + ". Mention « non déclaré » : pourcentage de détention non renseigné au registre. parts entre sociétés saisies à la main d'après les pièces citées. Trait plein : capital (épaisseur selon la part) ; pointillé : mandat, sans preuve de détention. Rectangle : société de capitaux ; triangle : société de personnes ; ovale : personne physique. " + situation + "."), LU - 22), M, H - 15.5);
       doc.text(p + " / " + n, L - M, H - 15.5, { align: "right" }); }
     const nom = "NOSCO_" + String(soc.denomination || "societe").replace(/[^A-Za-z0-9]+/g, "_") + "_schema_" + new Date().toISOString().slice(0, 10) + ".pdf";
     const a = document.createElement("a"); a.href = URL.createObjectURL(doc.output("blob")); a.download = nom; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   } catch (x) { alert("PDF impossible : " + (x.message || x)); }
   bouton.disabled = false; bouton.textContent = avant;
 }
+// 12/12/2026 (vocal, JFD) : au SURVOL à la souris, sans clic, une vignette. Personne morale : dénomination, SIREN, siège, capital,
+// forme sociale. Personne physique : « on met tout » — nom et prénoms, qualité, date de prise de fonction, mois et année de
+// naissance, nationalité, pays de résidence ; pour un bénéficiaire effectif, mode de contrôle et pourcentage s'ils sont déclarés.
+// Ce que la source ne donne pas est dit (« non fourni par la source »), jamais deviné.
+const NONF = '<span>non fourni par la source</span>';
+function moisAnnee(v) { const t = String(v || ""); let m = /^(\d{4})-(\d{2})/.exec(t); if (m) return m[2] + "/" + m[1]; m = /^(\d{2})\/(\d{4})$/.exec(t); if (m) return t; return /^\d{4}$/.test(t) ? t : ""; }
+function vignetteHtml(n) {
+  const f = n.fiche || {}, L = [];
+  const l = (lib, v) => L.push(lib + " : " + (v ? echap(v) : NONF));
+  if (n.t === "pp") {
+    L.push("<b>" + echap(n.nom) + "</b>");
+    l("Qualité", (n.qualites || []).filter(Boolean).join(", ") || (n.be ? "bénéficiaire effectif" : ""));
+    l("Prise de fonction", f.date_prise_fonction || f.depuis || "");
+    if (n.be && f.declare_le) L.push("Bénéficiaire effectif depuis le " + echap(new Date(f.declare_le).toLocaleDateString("fr-FR")));
+    l("Naissance (mois et année)", moisAnnee(f.naissance_mois || f.naissance));
+    l("Nationalité", f.nationalite || "");
+    l("Pays de résidence", f.pays_residence ? (NOMPAYS[iso2(f.pays_residence)] || f.pays_residence) : "");
+    if (n.be) {
+      l("Mode de contrôle", (f.modes || []).join(", "));
+      L.push("Détention : " + (n.part != null ? pct(n.part) + " du capital" : "non déclaré") + (n.votes != null ? ", " + pct(n.votes) + " des droits de vote" : ""));
+    }
+  } else {
+    L.push("<b>" + echap(n.nom) + "</b>");
+    l("SIREN", f.siren || "");
+    l("Siège", f.siege || "");
+    l("Capital", f.capital != null && f.capital !== "" ? Number(f.capital).toLocaleString("fr-FR") + " €" : "");
+    l("Forme sociale", f.nature_juridique ? formeDe(f.nature_juridique) : "");
+  }
+  return L.join("<br>");
+}
+(function schemaVignettes() {
+  const s = $("organigramme"), v = $("sch-vign"), fig = $("sch-fig");
+  let dessus = null;
+  s.addEventListener("pointermove", (e) => {
+    if (e.pointerType === "touch" || e.buttons || !SCH.m) { v.hidden = true; dessus = null; return; }
+    const g = e.target.closest && e.target.closest("[data-id]"), n = g && SCH.m.N[g.dataset.id];
+    if (!n) { v.hidden = true; dessus = null; return; }
+    if (dessus !== n.id) { v.innerHTML = vignetteHtml(n); dessus = n.id; }
+    v.hidden = false;
+    const r = fig.getBoundingClientRect(), x = e.clientX - r.left + 14, y = e.clientY - r.top + 14;
+    v.style.left = Math.max(4, Math.min(x, r.width - v.offsetWidth - 6)) + "px";
+    v.style.top = (y + v.offsetHeight > r.height - 4 ? Math.max(4, e.clientY - r.top - v.offsetHeight - 12) : y) + "px";
+  });
+  s.addEventListener("pointerleave", () => { v.hidden = true; dessus = null; });
+  s.addEventListener("pointerdown", () => { v.hidden = true; });
+})();
 function schemaBulle() {
   const b = $("sch-bulle"), n = SCH.choix && SCH.m.N[SCH.choix];
   if (!n) { b.hidden = true; return; }
@@ -820,7 +871,9 @@ function schemaZoom(f, mx, my) {
 }
 function schemaSources() {
   const parts = (SCH.m ? SCH.m.E : []).filter((e) => e.saisie).map((e) => SCH.m.N[e.a].nom + " → " + SCH.m.N[e.b].nom + " : " + pct(e.saisie.pct) + " — " + e.saisie.piece + (e.saisie.par ? " (saisi par " + e.saisie.par + (e.saisie.le ? " le " + new Date(e.saisie.le).toLocaleDateString("fr-FR") : "") + ")" : ""));
-  $("sch-sources").innerHTML = "Sources : annuaire des entreprises (forme, siège, dirigeants) ; registre des bénéficiaires effectifs (INPI, accès réservé, part déclarée)."
+  const lu = new Date((SCH.d && SCH.d.interroge_le) || Date.now()).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
+  // 12/12/2026 (vocal) : formule validée par JFD, en tête des sources
+  $("sch-sources").innerHTML = "Sources : Registre national des entreprises (INPI), dirigeants et bénéficiaires effectifs, données lues le " + echap(lu) + ". Mention « non déclaré » : pourcentage de détention non renseigné au registre."
     + (parts.length ? " Parts entre sociétés saisies d'après les pièces : " + parts.map(echap).join(" ; ") + "." : "")
     + " Un trait pointillé entre sociétés est un mandat : la part n'y est pas encore saisie (elle n'est pas publique ; elle se lit dans les statuts)."
     + " « Soit x % du dossier » : détention calculée d'après les seules parts saisies (produit des parts le long de chaque chaîne) ; une société au-delà de 25 % appelle l'identification de ses propres bénéficiaires effectifs."
