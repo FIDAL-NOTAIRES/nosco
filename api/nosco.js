@@ -41,7 +41,7 @@ const VITIS = String(process.env.VITIS_URL || 'https://vitis-pi.vercel.app').rep
 const OUTILS = ['nosco', 'marteau', 'vitis', 'fusion', 'copro'];   // droits CARNET qui ouvrent NOSCO
 // 13/12/2026 (v0.8) — pages des outils maîtres autorisées à LIRE NOSCO depuis le navigateur (GET seulement ; la personne
 // reste vérifiée par CARNET à chaque appel). NOSCO_ORIGINES (facultative) : adresses en plus, séparées par des virgules.
-const ORIGINES = ['https://vitis-pi.vercel.app', ...String(process.env.NOSCO_ORIGINES || '').split(',').map((x) => x.trim().replace(/\/+$/, '')).filter(Boolean)];
+const ORIGINES = ['https://vitis-pi.vercel.app', 'https://fusion-three-kappa.vercel.app', ...String(process.env.NOSCO_ORIGINES || '').split(',').map((x) => x.trim().replace(/\/+$/, '')).filter(Boolean)];
 function autoriserOrigine(req, res) {
   const o = String((req.headers && req.headers.origin) || '');
   if (!o || !ORIGINES.includes(o)) return;
