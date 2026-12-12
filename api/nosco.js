@@ -68,7 +68,9 @@ function dirigeantsDe(x) {
     const morale = Boolean(p.siren) && (p.type_dirigeant === 'personne morale' || !p.nom);
     return morale
       ? { nature: 'morale', siren: p.siren, denomination: p.denomination || p.nom_complet || '', qualite: p.qualite || '', controle: !CONTROLE_EXCLU.test(p.qualite || '') }
-      : { nature: 'physique', nom: p.nom || '', prenoms: p.prenoms || '', qualite: p.qualite || '', naissance: p.annee_de_naissance || (p.date_de_naissance ? String(p.date_de_naissance).slice(0, 4) : null), nationalite: p.nationalite || null };
+      : { nature: 'physique', nom: p.nom || '', prenoms: p.prenoms || '', qualite: p.qualite || '', naissance: p.annee_de_naissance || (p.date_de_naissance ? String(p.date_de_naissance).slice(0, 4) : null),
+          naissance_mois: /^\d{4}-\d{2}/.test(String(p.date_de_naissance || '')) ? String(p.date_de_naissance).slice(5, 7) + '/' + String(p.date_de_naissance).slice(0, 4) : null,
+          nationalite: p.nationalite || null };
   });
 }
 
