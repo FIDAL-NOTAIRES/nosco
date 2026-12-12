@@ -1,4 +1,4 @@
-// NOSCO — api/nosco.js — connaissance du client (v0.1, 11/12/2026)
+// NOSCO — api/nosco.js — connaissance du client (v0.1, 11/12/2026 ; v0.8, 13/12/2026 : état du dossier et voyant)
 //
 // Arbitrages de JFD du 11/12/2026 (vocal) : un MODULE COMMUN, autonome, appelé par les outils maîtres (MARTEAU, VITIS,
 // FUSION, COPRO) et par les outils de société (dépôt de capital, augmentation de capital par compensation de créances…),
@@ -11,6 +11,9 @@
 //   GET  ?siren=123456789              → fiche de la société, organigramme (remontée par les dirigeants personnes morales,
 //                                        trois rangs), bénéficiaires effectifs (relais de VITIS vers l'INPI), criblage des noms
 //                                        sur le registre des gels, liste des vérifications proposée
+//   GET  ?siren=123456789&etat=1       → la même réponse, plus « etat » : l'état des vérifications du dossier lu dans le suivi
+//                                        (voyant vert / orange / rouge, compteurs, pièces personne par personne). 13/12/2026 :
+//                                        les outils maîtres l'affichent dans leur onglet « Parties à l'acte » (source unique NOSCO)
 //   GET  ?gel=1&nom=&prenoms=&nature=  → criblage d'une personne (physique par défaut, « morale » sinon) sur le registre des gels
 //   GET  ?suivi=CLE                    → état des vérifications d'un dossier (pièces reçues, dates) ; CLE = SIREN ou référence
 //   POST {action:"suivi", cle, pieces} → enregistre cet état (aucune pièce, aucun numéro de document : des cases et des dates)
@@ -36,6 +39,16 @@ const API = 'https://recherche-entreprises.api.gouv.fr/search';
 const GELS = 'https://gels-avoirs.dgtresor.gouv.fr/ApiPublic/api/v1/publication/derniere-publication-fichier-json';
 const VITIS = String(process.env.VITIS_URL || 'https://vitis-pi.vercel.app').replace(/\/+$/, '');
 const OUTILS = ['nosco', 'marteau', 'vitis', 'fusion', 'copro'];   // droits CARNET qui ouvrent NOSCO
+// 13/12/2026 (v0.8) — pages des outils maîtres autorisées à LIRE NOSCO depuis le navigateur (GET seulement ; la personne
+// reste vérifiée par CARNET à chaque appel). NOSCO_ORIGINES (facultative) : adresses en plus, séparées par des virgules.
+const ORIGINES = ['https://vitis-pi.vercel.app', ...String(process.env.NOSCO_ORIGINES || '').split(',').map((x) => x.trim().replace(/\/+$/, '')).filter(Boolean)];
+function autoriserOrigine(req, res) {
+  const o = String((req.headers && req.headers.origin) || '');
+  if (!o || !ORIGINES.includes(o)) return;
+  res.setHeader('Access-Control-Allow-Origin', o); res.setHeader('Vary', 'Origin');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS'); res.setHeader('Access-Control-Allow-Headers', 'X-Carnet-Jeton');
+  res.setHeader('Access-Control-Expose-Headers', 'X-Acces'); res.setHeader('Access-Control-Max-Age', '600');
+}
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const sansAccent = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[^A-Z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
 
@@ -226,6 +239,29 @@ function piecesPropres(x) {
   return out;
 }
 
+// 13/12/2026 (v0.8, arbitrages vocaux de JFD du 13/12) — état des vérifications d'un dossier, pour le VOYANT de l'onglet
+// « Parties à l'acte » des outils maîtres : ROUGE si une correspondance au registre des gels n'est pas levée (la ligne
+// « Criblage… » passée à « vérifiée » ou « sans objet » la lève) ; VERT si toutes les vérifications sont faites ; ORANGE sinon.
+function etatDossier(liste, pieces, criblage) {
+  const fait = (s) => s === 'verifiee' || s === 'sans_objet';
+  const lignes = liste.map((p) => { const e = pieces[p.id] || {};
+    return { id: p.id, qui: p.qui, libelle: p.libelle, nature: p.nature, statut: STATUTS.includes(e.statut) ? e.statut : 'a_demander', le: e.le || null }; });
+  const cribles = Object.values(criblage || {});
+  const alertes = cribles.filter((c) => c.statut === 'à vérifier').map((c) => c.nom);
+  const injoignable = cribles.some((c) => c.statut === 'registre injoignable');
+  const levee = fait((pieces['soc|gel'] || {}).statut);
+  const total = lignes.length, faites = lignes.filter((l) => fait(l.statut)).length, recues = lignes.filter((l) => l.statut === 'recue').length;
+  const manquantes = total - faites;
+  let voyant, motif;
+  if (alertes.length && !levee) { voyant = 'rouge'; motif = (alertes.length > 1 ? alertes.length + ' correspondances' : 'Une correspondance') + ' au registre national des gels, à lever : ' + alertes.slice(0, 4).join(', ') + (alertes.length > 4 ? '…' : '') + '.'; }
+  else if (!manquantes) { voyant = 'vert'; motif = 'Toutes les vérifications sont faites.'; }
+  else { voyant = 'orange'; motif = manquantes + (manquantes > 1 ? ' vérifications restent' : ' vérification reste') + ' à faire sur ' + total + (injoignable ? ' ; registre des gels injoignable à l\'instant' : '') + '.'; }
+  const personnes = [];
+  lignes.forEach((l) => { let g = personnes.find((x) => x.qui === l.qui); if (!g) personnes.push(g = { qui: l.qui, pieces: [] });
+    g.pieces.push({ id: l.id, libelle: l.libelle, nature: l.nature, statut: l.statut, le: l.le }); });
+  return { voyant, motif, total, faites, recues, manquantes, alertes, personnes };
+}
+
 function jetonMachine(req) {
   const attendu = String(process.env.RBE_JETON || ''), recu = String((req.headers && req.headers['x-fidal-jeton']) || '');
   if (attendu.length < 32 || recu.length !== attendu.length) return false;
@@ -236,6 +272,8 @@ export default async function handler(req, res) {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'private, no-store');
   const q = req.query || {};
+  autoriserOrigine(req, res);
+  if (req.method === 'OPTIONS') return res.status(204).end();
   try {
     const machine = req.method === 'GET' && q.siren != null && jetonMachine(req);
     let qui = null;
@@ -313,12 +351,22 @@ export default async function handler(req, res) {
       ];
       const vus = new Set(), criblage = {};
       for (const p of aCribler) { if (vus.has(p.cle)) continue; vus.add(p.cle); criblage[p.cle] = { nom: p.denomination || [p.prenoms, p.nom].filter(Boolean).join(' '), ...(await cribler(p)) }; }
+      // 13/12/2026 (v0.8) : avec &etat=1, l'état des vérifications du dossier (suivi gardé sous le SIREN) et son voyant
+      const liste = listeSociete(fiche(x), dirigeants, bes);
+      let etat = null;
+      if (q.etat != null) {
+        let pieces = {}, maj = null, par = null, branchee = false;
+        const sql = base();
+        if (sql) { await table(sql); branchee = true; const l = await sql`SELECT maj, par, etat FROM nosco_suivi WHERE cle = ${s}`;
+          if (l[0]) { pieces = (l[0].etat && l[0].etat.pieces) || {}; maj = l[0].maj; par = l[0].par; } }
+        etat = { ...etatDossier(liste, pieces, criblage), maj, par, base: branchee };
+      }
       console.log('[nosco] consultation', s, 'par', machine ? 'outil ' + String(req.headers['x-fidal-outil'] || '?').slice(0, 20) : 'CARNET');
       return res.status(200).json({
         societe: fiche(x), dirigeants, organigramme: org,
         beneficiaires: bes, beneficiaires_erreur: be && be.erreur ? be.erreur : null,
         rne: be && be.societe_rne ? be.societe_rne : null,   // 12/12/2026 : capital et dirigeants datés, lus au RNE par VITIS
-        criblage, liste: listeSociete(fiche(x), dirigeants, bes),
+        criblage, liste, ...(etat ? { etat } : {}),
         interroge_le: new Date().toISOString(),
         sources: ['Annuaire des entreprises (recherche-entreprises.api.gouv.fr)', 'Registre national des entreprises — INPI, bénéficiaires effectifs (accès réservé, par VITIS)', 'Registre national des gels — DG Trésor'],
         avertissement: 'Organigramme reconstitué à partir des dirigeants personnes morales : indice de contrôle, pas preuve de détention du capital. Liste des vérifications : proposition à valider ; références à contrôler sur Légifrance.',
