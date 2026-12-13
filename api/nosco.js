@@ -1,4 +1,4 @@
-// NOSCO — api/nosco.js — connaissance du client (v0.1, 11/12/2026 ; v0.8, 13/12/2026 : état du dossier et voyant)
+// NOSCO — api/nosco.js — connaissance du client (v0.1, 11/12/2026 ; v0.8, 13/12/2026 : état du dossier et voyant ; v0.9 : vérification partagée)
 //
 // Arbitrages de JFD du 11/12/2026 (vocal) : un MODULE COMMUN, autonome, appelé par les outils maîtres (MARTEAU, VITIS,
 // FUSION, COPRO) et par les outils de société (dépôt de capital, augmentation de capital par compensation de créances…),
@@ -361,12 +361,29 @@ export default async function handler(req, res) {
           if (l[0]) { pieces = (l[0].etat && l[0].etat.pieces) || {}; maj = l[0].maj; par = l[0].par; } }
         etat = { ...etatDossier(liste, pieces, criblage), maj, par, base: branchee };
       }
+      // 13/12/2026 (v0.9, arbitrage vocal de JFD du 13/12 : VÉRIFICATION PARTAGÉE dans l'étude) — une pièce d'identité déjà
+      // « vérifiée » pour la même personne dans un AUTRE dossier est SIGNALÉE (dossier, date, auteur) ; rien n'est repris
+      // d'office : la personne se reconnaît au nom et au premier prénom, un homonyme est possible, et la validité de la pièce
+      // se contrôle à sa date. Le collaborateur confirme d'un clic dans NOSCO. Un échec de cette lecture ne bloque rien.
+      const ailleurs = {};
+      try {
+        const cles = liste.map((p) => p.id).filter((id) => /^pp\|.+\|identite$/.test(id));
+        const sqlA = base();
+        if (sqlA && cles.length) {
+          await table(sqlA);
+          const l = await sqlA`SELECT cle, etat->'pieces' AS pieces FROM nosco_suivi WHERE cle <> ${s} AND etat->'pieces' ?| ${cles}::text[] ORDER BY maj DESC LIMIT 40`;
+          for (const r of l) for (const k of cles) {
+            const e = r.pieces && r.pieces[k];
+            if (e && e.statut === 'verifiee' && (!ailleurs[k] || String(e.le || '') > String(ailleurs[k].le || ''))) ailleurs[k] = { dossier: String(r.cle).slice(0, 80), le: e.le || null, par: String(e.par || '').slice(0, 60) };
+          }
+        }
+      } catch (e) { console.log('[nosco] vérification partagée illisible', String(e && e.message || e).slice(0, 160)); }
       console.log('[nosco] consultation', s, 'par', machine ? 'outil ' + String(req.headers['x-fidal-outil'] || '?').slice(0, 20) : 'CARNET');
       return res.status(200).json({
         societe: fiche(x), dirigeants, organigramme: org,
         beneficiaires: bes, beneficiaires_erreur: be && be.erreur ? be.erreur : null,
         rne: be && be.societe_rne ? be.societe_rne : null,   // 12/12/2026 : capital et dirigeants datés, lus au RNE par VITIS
-        criblage, liste, ...(etat ? { etat } : {}),
+        criblage, liste, ailleurs, ...(etat ? { etat } : {}),
         interroge_le: new Date().toISOString(),
         sources: ['Annuaire des entreprises (recherche-entreprises.api.gouv.fr)', 'Registre national des entreprises — INPI, bénéficiaires effectifs (accès réservé, par VITIS)', 'Registre national des gels — DG Trésor'],
         avertissement: 'Organigramme reconstitué à partir des dirigeants personnes morales : indice de contrôle, pas preuve de détention du capital. Liste des vérifications : proposition à valider ; références à contrôler sur Légifrance.',
