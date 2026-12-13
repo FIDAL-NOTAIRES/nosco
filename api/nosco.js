@@ -1,4 +1,4 @@
-// NOSCO — api/nosco.js — connaissance du client (v0.1, 11/12/2026 ; v0.8, 13/12/2026 : état du dossier et voyant ; v0.9 : vérification partagée)
+// NOSCO — api/nosco.js — connaissance du client (v0.1, 11/12/2026 ; v0.8, 13/12/2026 : état du dossier et voyant ; v0.9 : vérification partagée ; v0.10 : durées de validité)
 //
 // Arbitrages de JFD du 11/12/2026 (vocal) : un MODULE COMMUN, autonome, appelé par les outils maîtres (MARTEAU, VITIS,
 // FUSION, COPRO) et par les outils de société (dépôt de capital, augmentation de capital par compensation de créances…),
@@ -235,6 +235,7 @@ function piecesPropres(x) {
   Object.entries(x && typeof x === 'object' ? x : {}).slice(0, 300).forEach(([k, v]) => {
     if (!/^[\w|. -]{3,120}$/.test(k) || !v || !STATUTS.includes(v.statut)) return;
     out[k] = { statut: v.statut, le: /^\d{4}-\d{2}-\d{2}$/.test(String(v.le || '')) ? v.le : null, par: String(v.par || '').slice(0, 60), note: String(v.note || '').slice(0, 200) };
+    if (/^\d{4}-\d{2}-\d{2}$/.test(String(v.fin || ''))) out[k].fin = v.fin;   // v0.10 : date de fin de validité de la pièce d'identité
   });
   return out;
 }
@@ -242,10 +243,21 @@ function piecesPropres(x) {
 // 13/12/2026 (v0.8, arbitrages vocaux de JFD du 13/12) — état des vérifications d'un dossier, pour le VOYANT de l'onglet
 // « Parties à l'acte » des outils maîtres : ROUGE si une correspondance au registre des gels n'est pas levée (la ligne
 // « Criblage… » passée à « vérifiée » ou « sans objet » la lève) ; VERT si toutes les vérifications sont faites ; ORANGE sinon.
+// 13/12/2026 (v0.10, durées de validité validées par JFD le 13/12) : une pièce d'identité vaut tant qu'elle n'est pas expirée
+// (date « valable jusqu'au » saisie dans NOSCO) ; l'extrait d'immatriculation vaut trois mois à compter de sa date. Une pièce
+// périmée ne compte plus comme vérifiée : elle repasse « à demander », avec la mention de sa péremption.
+const jourISO = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+function perimee(id, e) {
+  if (!e || (e.statut !== 'verifiee' && e.statut !== 'recue')) return '';
+  const auj = jourISO(new Date());
+  if (/\|identite$/.test(id) && e.fin && e.fin < auj) return 'pièce expirée le ' + e.fin.split('-').reverse().join('/');
+  if (id === 'soc|kbis' && e.le) { const l = new Date(); l.setMonth(l.getMonth() - 3); if (e.le < jourISO(l)) return 'extrait de plus de trois mois (du ' + e.le.split('-').reverse().join('/') + ')'; }
+  return '';
+}
 function etatDossier(liste, pieces, criblage) {
   const fait = (s) => s === 'verifiee' || s === 'sans_objet';
-  const lignes = liste.map((p) => { const e = pieces[p.id] || {};
-    return { id: p.id, qui: p.qui, libelle: p.libelle, nature: p.nature, statut: STATUTS.includes(e.statut) ? e.statut : 'a_demander', le: e.le || null }; });
+  const lignes = liste.map((p) => { const e = pieces[p.id] || {}, per = perimee(p.id, e);
+    return { id: p.id, qui: p.qui, libelle: p.libelle + (per ? ' — ' + per + ', à redemander' : ''), nature: p.nature, statut: per ? 'a_demander' : STATUTS.includes(e.statut) ? e.statut : 'a_demander', le: e.le || null, ...(per ? { perimee: true } : {}) }; });
   const cribles = Object.values(criblage || {});
   const alertes = cribles.filter((c) => c.statut === 'à vérifier').map((c) => c.nom);
   const injoignable = cribles.some((c) => c.statut === 'registre injoignable');
@@ -374,7 +386,7 @@ export default async function handler(req, res) {
           const l = await sqlA`SELECT cle, etat->'pieces' AS pieces FROM nosco_suivi WHERE cle <> ${s} AND etat->'pieces' ?| ${cles}::text[] ORDER BY maj DESC LIMIT 40`;
           for (const r of l) for (const k of cles) {
             const e = r.pieces && r.pieces[k];
-            if (e && e.statut === 'verifiee' && (!ailleurs[k] || String(e.le || '') > String(ailleurs[k].le || ''))) ailleurs[k] = { dossier: String(r.cle).slice(0, 80), le: e.le || null, par: String(e.par || '').slice(0, 60) };
+            if (e && e.statut === 'verifiee' && !perimee(k, e) && (!ailleurs[k] || String(e.le || '') > String(ailleurs[k].le || ''))) ailleurs[k] = { dossier: String(r.cle).slice(0, 80), le: e.le || null, par: String(e.par || '').slice(0, 60), fin: e.fin || null };
           }
         }
       } catch (e) { console.log('[nosco] vérification partagée illisible', String(e && e.message || e).slice(0, 160)); }
