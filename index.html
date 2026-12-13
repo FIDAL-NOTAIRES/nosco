@@ -971,7 +971,11 @@ function rendreArbre(liste) {
     return '<details open data-g="' + i + '"><summary><span class="qui">' + echap(g.qui) + '</span><span class="compte">' + g.pieces.length + " pièce" + (g.pieces.length > 1 ? "s" : "") + (reste ? " · " + reste + " à demander" : " · rien à demander") + '</span>'
       + '<button type="button" class="btn-petit pas-imprime" data-demander-g="' + i + '"' + (reste ? "" : " disabled") + '>Demander ses pièces</button></summary>'
       + g.pieces.map((p) => { const e = ETAT.pieces[p.id] || { statut: "a_demander", le: "" };
-        return '<div class="piece" data-id="' + echap(p.id) + '"><div>' + echap(p.libelle) + '<span class="ref">' + echap(p.ref) + "</span></div>"
+        /* 13/12/2026 (v0.9) : vérification partagée — pièce d'identité déjà vérifiée pour cette personne dans un autre dossier de l'étude */
+        const ail = ETAT.soc && ETAT.soc.ailleurs && ETAT.soc.ailleurs[p.id], fait = e.statut === "verifiee" || e.statut === "sans_objet";
+        const partage = ail && !fait ? '<span class="ref" style="color:#2E7D4F">Déjà vérifiée dans le dossier ' + echap(ail.dossier) + (ail.le ? " le " + echap(String(ail.le).split("-").reverse().join("/")) : "") + (ail.par ? " par " + echap(ail.par) : "")
+          + '. À reprendre seulement s’il s’agit bien de la même personne et si la pièce est toujours valable. <button type="button" class="btn-petit pas-imprime" data-reprendre="' + echap(p.id) + '" data-le="' + echap(ail.le || "") + '">Reprendre cette vérification</button></span>' : "";
+        return '<div class="piece" data-id="' + echap(p.id) + '"><div>' + echap(p.libelle) + '<span class="ref">' + echap(p.ref) + "</span>" + partage + "</div>"
           + '<select aria-label="État">' + STATUTS.map(([v, t]) => '<option value="' + v + '"' + (e.statut === v ? " selected" : "") + ">" + t + "</option>").join("") + "</select>"
           + '<input type="date" aria-label="Date" value="' + echap(e.le || "") + '">'
           + (demandable(p) ? '<button type="button" class="btn-petit pas-imprime" data-demander="' + echap(p.id) + '"' + (e.statut === "a_demander" ? "" : " disabled") + '>Demander</button>' : '<span class="aide pas-imprime" style="margin:0;min-width:84px">contrôle interne</span>') + '</div>'; }).join("")
@@ -995,8 +999,10 @@ function demander(pieces) {
   location.href = "mailto:?subject=" + encodeURIComponent(sujet) + "&body=" + encodeURIComponent(corps);
 }
 $("liste").addEventListener("click", (ev) => {
-  const b1 = ev.target.closest("[data-demander]"), bg = ev.target.closest("[data-demander-g]");
-  if (b1) { ev.preventDefault(); demander(ETAT.listeSoc.filter((p) => p.id === b1.dataset.demander)); }
+  const b1 = ev.target.closest("[data-demander]"), bg = ev.target.closest("[data-demander-g]"), br = ev.target.closest("[data-reprendre]");
+  if (br) { ev.preventDefault(); const tr = br.closest("[data-id]"), sel = tr.querySelector("select"), dt = tr.querySelector("input[type=date]");
+    if (br.dataset.le) dt.value = br.dataset.le; sel.value = "verifiee"; sel.dispatchEvent(new Event("change", { bubbles: true })); br.closest(".ref").remove(); }
+  else if (b1) { ev.preventDefault(); demander(ETAT.listeSoc.filter((p) => p.id === b1.dataset.demander)); }
   else if (bg) { ev.preventDefault(); const qui = bg.closest("details").querySelector(".qui").textContent; demander(ETAT.listeSoc.filter((p) => p.qui === qui)); }
 });
 $("b-tout-demander").addEventListener("click", () => demander(ETAT.listeSoc || []));
