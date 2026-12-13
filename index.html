@@ -973,9 +973,18 @@ function rendreArbre(liste) {
       + g.pieces.map((p) => { const e = ETAT.pieces[p.id] || { statut: "a_demander", le: "" };
         /* 13/12/2026 (v0.9) : vérification partagée — pièce d'identité déjà vérifiée pour cette personne dans un autre dossier de l'étude */
         const ail = ETAT.soc && ETAT.soc.ailleurs && ETAT.soc.ailleurs[p.id], fait = e.statut === "verifiee" || e.statut === "sans_objet";
-        const partage = ail && !fait ? '<span class="ref" style="color:#2E7D4F">Déjà vérifiée dans le dossier ' + echap(ail.dossier) + (ail.le ? " le " + echap(String(ail.le).split("-").reverse().join("/")) : "") + (ail.par ? " par " + echap(ail.par) : "")
-          + '. À reprendre seulement s’il s’agit bien de la même personne et si la pièce est toujours valable. <button type="button" class="btn-petit pas-imprime" data-reprendre="' + echap(p.id) + '" data-le="' + echap(ail.le || "") + '">Reprendre cette vérification</button></span>' : "";
-        return '<div class="piece" data-id="' + echap(p.id) + '"><div>' + echap(p.libelle) + '<span class="ref">' + echap(p.ref) + "</span>" + partage + "</div>"
+        /* 13/12/2026 (v0.10) : durées de validité — pièce d'identité valable jusqu'à sa date d'expiration, extrait d'immatriculation trois mois */
+        const estId = /\|identite$/.test(p.id), frJ = (j) => String(j).split("-").reverse().join("/");
+        let per = "";
+        if (e.statut === "verifiee" || e.statut === "recue") {
+          if (estId && e.fin && e.fin < aujourdhui()) per = "Pièce expirée le " + frJ(e.fin) + " : à redemander.";
+          else if (p.id === "soc|kbis" && e.le) { const l = new Date(); l.setMonth(l.getMonth() - 3); if (e.le < new Date(l.getTime() - l.getTimezoneOffset() * 6e4).toISOString().slice(0, 10)) per = "Extrait de plus de trois mois (du " + frJ(e.le) + ") : à redemander."; }
+        }
+        const validite = (estId && e.statut !== "a_demander" && e.statut !== "sans_objet" ? '<label class="ref pas-imprime" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">Valable jusqu’au <input type="date" class="fin" aria-label="Date de fin de validité" value="' + echap(e.fin || "") + '"></label>' : "")
+          + (per ? '<span class="ref" style="color:#A01040;font-weight:600">' + per + "</span>" : "");
+        const partage = ail && !fait ? '<span class="ref" style="color:#2E7D4F">Déjà vérifiée dans le dossier ' + echap(ail.dossier) + (ail.le ? " le " + echap(String(ail.le).split("-").reverse().join("/")) : "") + (ail.par ? " par " + echap(ail.par) : "") + (ail.fin ? ", pièce valable jusqu’au " + echap(frJ(ail.fin)) : "")
+          + '. À reprendre seulement s’il s’agit bien de la même personne et si la pièce est toujours valable. <button type="button" class="btn-petit pas-imprime" data-reprendre="' + echap(p.id) + '" data-le="' + echap(ail.le || "") + '" data-fin="' + echap(ail.fin || "") + '">Reprendre cette vérification</button></span>' : "";
+        return '<div class="piece" data-id="' + echap(p.id) + '"><div>' + echap(p.libelle) + '<span class="ref">' + echap(p.ref) + "</span>" + validite + partage + "</div>"
           + '<select aria-label="État">' + STATUTS.map(([v, t]) => '<option value="' + v + '"' + (e.statut === v ? " selected" : "") + ">" + t + "</option>").join("") + "</select>"
           + '<input type="date" aria-label="Date" value="' + echap(e.le || "") + '">'
           + (demandable(p) ? '<button type="button" class="btn-petit pas-imprime" data-demander="' + echap(p.id) + '"' + (e.statut === "a_demander" ? "" : " disabled") + '>Demander</button>' : '<span class="aide pas-imprime" style="margin:0;min-width:84px">contrôle interne</span>') + '</div>'; }).join("")
@@ -1000,8 +1009,8 @@ function demander(pieces) {
 }
 $("liste").addEventListener("click", (ev) => {
   const b1 = ev.target.closest("[data-demander]"), bg = ev.target.closest("[data-demander-g]"), br = ev.target.closest("[data-reprendre]");
-  if (br) { ev.preventDefault(); const tr = br.closest("[data-id]"), sel = tr.querySelector("select"), dt = tr.querySelector("input[type=date]");
-    if (br.dataset.le) dt.value = br.dataset.le; sel.value = "verifiee"; sel.dispatchEvent(new Event("change", { bubbles: true })); br.closest(".ref").remove(); }
+  if (br) { ev.preventDefault(); const tr = br.closest("[data-id]"), sel = tr.querySelector("select"), dt = tr.querySelector("input[type=date]:not(.fin)");
+    if (br.dataset.le) dt.value = br.dataset.le; if (br.dataset.fin) tr.dataset.finReprise = br.dataset.fin; sel.value = "verifiee"; sel.dispatchEvent(new Event("change", { bubbles: true })); br.closest(".ref").remove(); }
   else if (b1) { ev.preventDefault(); demander(ETAT.listeSoc.filter((p) => p.id === b1.dataset.demander)); }
   else if (bg) { ev.preventDefault(); const qui = bg.closest("details").querySelector(".qui").textContent; demander(ETAT.listeSoc.filter((p) => p.qui === qui)); }
 });
@@ -1016,12 +1025,13 @@ function suiviEnregistrer(etatId, cle) {
 }
 function suiviNoter(ev) {
   const tr = ev.target.closest("[data-id]"); if (!tr) return;
-  const id = tr.dataset.id, statut = tr.querySelector("select").value, d = tr.querySelector("input[type=date]");
+  const id = tr.dataset.id, statut = tr.querySelector("select").value, d = tr.querySelector("input[type=date]:not(.fin)"), f = tr.querySelector("input.fin");
   if (ev.target.tagName === "SELECT" && statut !== "a_demander" && !d.value) d.value = new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
-  ETAT.pieces[id] = { statut, le: d.value || null };
+  const fin = (f && f.value) || tr.dataset.finReprise || (!f && (ETAT.pieces[id] || {}).fin) || null;   /* v0.10 : fin de validité de la pièce d'identité */
+  ETAT.pieces[id] = Object.assign({ statut, le: d.value || null }, fin ? { fin } : {});
   const pp = !!tr.closest("#pp-liste");
   suiviEnregistrer(pp ? "pp-etat-suivi" : "etat-suivi", pp ? ETAT.ppCle : ETAT.suiviCle);
-  if (!pp && ev.target.tagName === "SELECT") { const ouverts = [...$("liste").querySelectorAll("details")].map((x) => x.open); rendreArbre(ETAT.listeSoc); $("liste").querySelectorAll("details").forEach((x, i) => { if (ouverts[i] === false) x.open = false; }); }
+  if (!pp && (ev.target.tagName === "SELECT" || ev.target.classList.contains("fin"))) { const ouverts = [...$("liste").querySelectorAll("details")].map((x) => x.open); rendreArbre(ETAT.listeSoc); $("liste").querySelectorAll("details").forEach((x, i) => { if (ouverts[i] === false) x.open = false; }); }
 }
 ["liste", "pp-liste"].forEach((id) => { $(id).addEventListener("change", suiviNoter); });
 
