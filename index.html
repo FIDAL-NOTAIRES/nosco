@@ -956,8 +956,14 @@ async function suiviCharger(cle, liste, cible, etatId) {
 }
 function rendreListe(liste, cible, avecQui) {
   if (cible === "liste") { rendreArbre(liste); return; }
+  ETAT.listePP = liste;
   $(cible).innerHTML = liste.map((p) => { const e = ETAT.pieces[p.id] || { statut: "a_demander", le: "" };
-    return "<tr data-id=\"" + echap(p.id) + "\">" + (avecQui ? "<td>" + echap(p.qui) + "</td>" : "") + "<td>" + echap(p.libelle) + '<span class="ref">' + echap(p.ref) + "</span></td>"
+    /* 13/12/2026 (v0.11) : volet personne physique — date de fin de validité de la pièce d'identité, gardée avec le suivi
+       (reprise de la date saisie dans le formulaire tant que rien n'est enregistré), mention rouge si la pièce est expirée */
+    const estId = /\|identite$/.test(p.id), finId = estId ? (e.fin || (($("pp-validite") || {}).value || "")) : "";
+    const validite = estId ? '<label class="ref pas-imprime" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">Valable jusqu’au <input type="date" class="fin" aria-label="Date de fin de validité" value="' + echap(finId) + '"></label>'
+      + (finId && finId < aujourdhui() ? '<span class="ref" style="color:#A01040;font-weight:600">Pièce expirée le ' + finId.split("-").reverse().join("/") + " : à redemander.</span>" : "") : "";
+    return "<tr data-id=\"" + echap(p.id) + "\">" + (avecQui ? "<td>" + echap(p.qui) + "</td>" : "") + "<td>" + echap(p.libelle) + '<span class="ref">' + echap(p.ref) + "</span>" + validite + "</td>"
       + "<td><select aria-label=\"État\">" + STATUTS.map(([v, t]) => '<option value="' + v + '"' + (e.statut === v ? " selected" : "") + ">" + t + "</option>").join("") + "</select></td>"
       + '<td><input type="date" aria-label="Date" value="' + echap(e.le || "") + '"></td></tr>'; }).join("");
 }
@@ -1031,6 +1037,7 @@ function suiviNoter(ev) {
   ETAT.pieces[id] = Object.assign({ statut, le: d.value || null }, fin ? { fin } : {});
   const pp = !!tr.closest("#pp-liste");
   suiviEnregistrer(pp ? "pp-etat-suivi" : "etat-suivi", pp ? ETAT.ppCle : ETAT.suiviCle);
+  if (pp && ev.target.classList.contains("fin") && ETAT.listePP) rendreListe(ETAT.listePP, "pp-liste", false);
   if (!pp && (ev.target.tagName === "SELECT" || ev.target.classList.contains("fin"))) { const ouverts = [...$("liste").querySelectorAll("details")].map((x) => x.open); rendreArbre(ETAT.listeSoc); $("liste").querySelectorAll("details").forEach((x, i) => { if (ouverts[i] === false) x.open = false; }); }
 }
 ["liste", "pp-liste"].forEach((id) => { $(id).addEventListener("change", suiviNoter); });
